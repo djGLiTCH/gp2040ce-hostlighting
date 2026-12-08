@@ -142,7 +142,7 @@ jobs:
           cd assets && sha256sum * > SHA256SUMS.txt && cd ..
           prerelease=; case "$GITHUB_REF_NAME" in *rc*) prerelease=--prerelease ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft $prerelease \
-            --title "gp2040ce-hostlighting $GITHUB_REF_NAME" \
+            --title "GP2040-CE - Host Lighting Library $GITHUB_REF_NAME" \
             --notes "Draft made by the Release workflow. The release notes are written before it is published." \
             assets/*
 
