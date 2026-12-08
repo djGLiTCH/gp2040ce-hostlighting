@@ -12,7 +12,7 @@ See LICENSES/GPL-3.0-or-later.txt at the repository root.
   <img src="https://raw.githubusercontent.com/djGLiTCH/gp2040ce-hostlighting/main/packaging/icons/hlp.svg" alt="The hlp icon: a leverless controller's buttons" width="128">
 </p>
 
-<h1 align="center">gp2040ce-hostlighting</h1>
+<h1 align="center">GP2040-CE - Host Lighting</h1>
 
 <p align="center">
   A Python library and tools for the GP2040-CE Host Lighting add-on, which lets
@@ -713,6 +713,7 @@ two to action 17 (L3). `hlp-set-light --by action 1` lights both, and
 
 ## Licence
 
-GPL-3.0-or-later, (C) 2026 Jacob Simpson. Each file carries its SPDX header,
-and `REUSE.toml` covers the files that cannot. The licence text is the FSF's,
-in `LICENSE` and, where REUSE keeps it, `LICENSES/GPL-3.0-or-later.txt`.
+GPL-3.0-or-later, (C) 2026 Jacob Simpson (DJ GLiTCH). Each file carries its
+SPDX header, and `REUSE.toml` covers the files that cannot. The licence text is
+the FSF's, in `LICENSE` and, where REUSE keeps it,
+`LICENSES/GPL-3.0-or-later.txt`.
