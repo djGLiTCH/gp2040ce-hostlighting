@@ -12,7 +12,7 @@ See LICENSES/GPL-3.0-or-later.txt at the repository root.
   <img src="https://raw.githubusercontent.com/djGLiTCH/gp2040ce-hostlighting/main/packaging/icons/hlp.svg" alt="The hlp icon: a leverless controller's buttons" width="128">
 </p>
 
-<h1 align="center">GP2040-CE - Host Lighting</h1>
+<h1 align="center">GP2040-CE - Host Lighting Library</h1>
 
 <p align="center">
   A Python library and tools for the GP2040-CE Host Lighting add-on, which lets
