@@ -23,7 +23,8 @@ from typing import Callable, Optional
 from gp2040ce_hostlighting.claim import ClaimChangeKind
 from gp2040ce_hostlighting.frames import Frame, FrameResult
 from gp2040ce_hostlighting.protocol import (HostLightingDevice, HostLightingDisconnectedError, HostLightingError,
-                                            HostLightingTimeoutError, _probe, find_board, find_devices)
+                                            HostLightingIncompatibleError, HostLightingTimeoutError, _probe, find_board,
+                                            find_devices)
 from gp2040ce_hostlighting.records import Settings
 from gp2040ce_hostlighting.session import Session, SessionUpdate
 
@@ -366,7 +367,8 @@ class BoardWatcher:
 
     Each poll enumerates the interfaces, which sends nothing, and opens only an interface not seen before, for
     its HELLO's board ID. One that does not answer as a board is tried again at the next poll, PROBE_TRIES times
-    in all while it stays on the bus.
+    in all while it stays on the bus. A board with an unsupported protocol version is not tried again until it
+    has left the bus.
     """
 
     def __init__(self) -> None:
@@ -389,9 +391,10 @@ class BoardWatcher:
         for path, info in infos.items():
             if path in self._paths or self._tries.get(path, 0) >= PROBE_TRIES:
                 continue
-            found = _probe(info)
+            refused: dict[str, str] = {}
+            found = _probe(info, refused)
             if not found:
-                self._tries[path] = self._tries.get(path, 0) + 1
+                self._tries[path] = PROBE_TRIES if refused else self._tries.get(path, 0) + 1
                 continue
             hello, device = found
             device.close()
@@ -504,7 +507,10 @@ class SessionGroup:
         """Open a board by the interface the watcher found it on, else look for it by board ID."""
         path = self.watcher.boards.get(board_id)
         if path is None:
-            return find_board(board_id)
+            try:
+                return find_board(board_id)
+            except HostLightingIncompatibleError:
+                return None         # it has an unsupported protocol version
         try:
             device = HostLightingDevice(path)
         except HostLightingError:

@@ -8,6 +8,7 @@
 
 """Test the Host Lighting protocol library."""
 import logging
+import re
 import struct
 import sys
 from dataclasses import fields
@@ -600,7 +601,7 @@ def test_open_device_selects_by_board_id_and_major(monkeypatch):
     assert absent.value.interfaces == 0
 
 
-def test_a_board_below_the_minimum_version_is_refused(monkeypatch):
+def test_a_board_below_the_minimum_version_is_refused(monkeypatch, caplog):
     """Test that a board with an older minor version is not opened or listed, and that the error says why."""
     board, older = FakeBoard(), FakeBoard()
     older.board_id, older.version = bytes(8), (hl.PROTOCOL_MAJOR, hl.PROTOCOL_MINIMUM_MINOR - 1)
@@ -612,11 +613,23 @@ def test_a_board_below_the_minimum_version_is_refused(monkeypatch):
     with pytest.raises(hl.HostLightingBoardSelectionError, match='^' + reason) as refused:
         hl.open_device()
     assert refused.value.boards == () and refused.value.interfaces == 1 and not older.opened
-    assert hl.list_boards() == [] and hl.find_board('0' * 16) is None
+    reasons = {}
+    assert hl.list_boards() == [] == hl.list_boards(reasons)
+    assert list(reasons) == ['0' * 16] and re.match(reason, reasons.pop('0' * 16))
+    assert caplog.text.count('not opened: board') == 3
+    with pytest.raises(hl.HostLightingIncompatibleError, match='^' + reason):
+        hl.find_board('0' * 16)
+    assert hl.find_board('F' * 16) is None and not older.opened
+    assert caplog.text.count('not opened: board') == 3         # a host looks for its board often, so no warning
     with pytest.raises(hl.HostLightingIncompatibleError, match=reason):
         hl.require_capabilities(fake_device(older).hello(), hl.Requirements())
     boards[b'b'] = board                        # a board it works with is opened past the older one
     assert hl.open_device().handle is board
+    board.opened = False
+    assert hl.find_board('433030343237362E').handle is board
+    board.opened = False
+    assert [listed.board_id for listed in hl.list_boards(reasons)] == ['433030343237362E']
+    assert list(reasons) == ['0' * 16]
     with pytest.raises(hl.HostLightingBoardSelectionError, match="matches ID prefix '00'. " + reason):
         hl.open_device('00')
 

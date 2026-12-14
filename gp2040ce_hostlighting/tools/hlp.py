@@ -176,13 +176,17 @@ def _choose_board() -> Optional[BoardListing]:
 
     :return: the board, or None when none is found or none is chosen, or Ctrl-C stops the look
     """
+    refused: dict[str, str] = {}
     try:
-        boards = list_boards()
+        boards = list_boards(refused)
     except (HostLightingError, OSError) as error:
         print(f"error: {error}")
         return None
     except KeyboardInterrupt:
         print("\nNo board chosen. b to choose one.")
+        return None
+    if not boards and refused:
+        print("\nNo board with supported firmware found. Update the board's firmware, then r to look again.")
         return None
     if not boards:
         print("\nNo board found. Connect a board with the Host Lighting add-on enabled, then r to look again.")

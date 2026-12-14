@@ -172,7 +172,10 @@ A host drives the lights in these steps:
    `HostLightingBoardSelectionError`. Its `boards` and `matched` name the
    boards it found and `interfaces` counts the interfaces found, answering or
    not. `find_board()` opens one board by its whole ID and returns `None` when
-   it is not connected.
+   it is not connected. `find_board()` and `Session.reconnect()` raise
+   `HostLightingIncompatibleError` for a board with an unsupported protocol
+   version. `list_boards()` leaves such a board out, and adds the reason to the
+   dict passed as `refused`.
 2. Read what the board reports with `hello()`, `read_identity()`,
    `read_record()` and `read_table()`. The two reads give a `PageRead` of the
    records and the state token. Each record carries its `ordinal`, its position
@@ -303,14 +306,18 @@ gives a session a thread that owns its device, for a GUI or any program that
 must not block. `show()` posts the latest frame and `configure()` new settings
 from any thread. The runner shows the frame posted last, again whenever an
 update asks for a restage, and finds the board again by its board ID after it
-leaves the bus. Each update that carries anything goes to `on_update`, called
-on the runner's thread, and to the `updates` queue. `AsyncSession` puts a
-runner behind awaitables for an `asyncio` program: `await update()`, or
-`async for`, which ends when the runner is closed and raises the error that
-ended it. A runner keeps the frame posted, so a host posts a new `Frame` for
-each change, and closes each runner before it exits. A frame past the board's
-LED limit when the runner shows it, as one held for a board back with a lower
-limit, is dropped with a warning.
+leaves the bus. A board that comes back with an unsupported protocol version
+ends the runner, so a host starts a new one once the firmware is updated. A
+`SessionGroup` does that itself.
+
+Each update that carries anything goes to `on_update`, called on the runner's
+thread, and to the `updates` queue. `AsyncSession` puts a runner behind
+awaitables for an `asyncio` program: `await update()`, or `async for`, which
+ends when the runner is closed and raises the error that ended it. A runner
+keeps the frame posted, so a host posts a new `Frame` for each change, and
+closes each runner before it exits. A frame past the board's LED limit when the
+runner shows it, as one held for a board back with a lower limit, is dropped
+with a warning.
 
 `BoardWatcher` reports boards arriving and leaving by board ID, opening only an
 interface it has not seen. `SessionGroup` keeps a runner for each board on the

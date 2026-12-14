@@ -301,6 +301,21 @@ def test_reconnect_finds_the_board_again_and_waits_for_the_claim(board, monkeypa
     assert not session.reconnect()
 
 
+def test_reconnect_refuses_a_board_back_on_an_older_version(board, monkeypatch):
+    """Test that a board back with an unsupported protocol version raises, and is found again once it is updated."""
+    attach(monkeypatch, board)
+    session = Session(hl.open_device(), 'host', clock=board.time).start()
+    version, board.version = board.version, (hl.PROTOCOL_MAJOR, hl.PROTOCOL_MINIMUM_MINOR - 1)
+    board.unplug()
+    assert not session.reconnect()
+    board.replug()
+    with pytest.raises(hl.HostLightingIncompatibleError, match=r'speaks protocol 2\.0'):
+        session.reconnect()
+    assert not board.opened
+    board.version = version
+    assert session.reconnect()
+
+
 def test_a_host_that_does_not_claim(board):
     """Test the flow without a claim: no CLAIM or CONFIGURE, HELLO with KEEPALIVE, RELEASE and the saved step."""
     session = session_on(board, None).start()

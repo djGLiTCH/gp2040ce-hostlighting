@@ -2029,11 +2029,13 @@ def _version_error(hello: Hello) -> Optional[str]:
             (". Update the board's firmware" if hello.major <= PROTOCOL_MAJOR else ''))
 
 
-def _probe(info: dict[str, Any], refused: Optional[list[str]] = None) -> Optional[tuple[Hello, HostLightingDevice]]:
+def _probe(info: dict[str, Any], refused: Optional[dict[str, str]] = None,
+           level: int = logging.WARNING) -> Optional[tuple[Hello, HostLightingDevice]]:
     """Open one interface and keep it when it answers HELLO as a board this library works with.
 
     :param info: a hidapi enumeration dict
-    :param refused: a list to add the reason to, for a board with an unsupported protocol version
+    :param refused: a dict to add the reason to by board ID, for a board with an unsupported protocol version
+    :param level: the level to log that reason at
     :return: (its HELLO, the opened device), or None, with the device closed
     """
     try:
@@ -2050,9 +2052,9 @@ def _probe(info: dict[str, Any], refused: Optional[list[str]] = None) -> Optiona
     error = _version_error(hello)
     if error is None:
         return hello, device
-    logger.warning("not opened: %s", error)
+    logger.log(level, "not opened: %s", error)
     if refused is not None:
-        refused.append(error)
+        refused[hello.board_id] = error
     device.close()
     return None
 
@@ -2093,11 +2095,11 @@ def open_device(board_id_prefix: str = '') -> HostLightingDevice:
     if not infos:
         usages = tuple(find_other_majors())
         raise HostLightingBoardSelectionError(_no_interface(usages), board_id_prefix, (), (), usages, 0)
-    refused: list[str] = []
+    refused: dict[str, str] = {}
     found = [probe for probe in (_probe(info, refused) for info in infos) if probe]
     if not found:
-        raise HostLightingBoardSelectionError('. '.join(refused) or _none_answered(len(infos)), board_id_prefix,
-                                              (), (), (), len(infos))
+        raise HostLightingBoardSelectionError('. '.join(refused.values()) or _none_answered(len(infos)),
+                                              board_id_prefix, (), (), (), len(infos))
     matching = [hello.board_id for hello, _ in found if hello.board_id.startswith(board_id_prefix.upper())]
     if len(matching) == 1:
         for hello, device in found:
@@ -2107,7 +2109,8 @@ def open_device(board_id_prefix: str = '') -> HostLightingDevice:
     boards = tuple(_listing(hello, device) for hello, device in found)
     matched = tuple(board for board in boards if board.board_id in matching)
     if not matched:
-        message = '. '.join([f"no board this library works with matches ID prefix '{board_id_prefix}'", *refused])
+        message = '. '.join([f"no board this library works with matches ID prefix '{board_id_prefix}'",
+                             *refused.values()])
     else:
         named = ', '.join(f"{board.board_id} ({board.board_label})" if board.board_label else board.board_id
                           for board in matched)
@@ -2119,28 +2122,33 @@ def find_board(board_id: str) -> Optional[HostLightingDevice]:
     """Open the board with this whole factory board ID, if it is connected.
 
     :param board_id: the HELLO factory board ID, 16 hex digits in either case
-    :return: an opened HostLightingDevice, or None when no connected board this library works with has that ID
+    :return: an opened HostLightingDevice, or None when no connected board has that ID
+    :raises HostLightingIncompatibleError: when the board with that ID has an unsupported protocol version
     :raises ValueError: for an ID that is not 16 digits
     """
     if len(board_id) != 16:
         raise ValueError("find_board needs the whole 16-digit board ID. open_device takes a prefix")
+    refused: dict[str, str] = {}
     for info in find_devices():
-        found = _probe(info)
+        found = _probe(info, refused, logging.DEBUG)     # a host waiting for its board calls this often
         if found and found[0].board_id == board_id.upper():
             return found[1]
         if found:
             found[1].close()
+    if board_id.upper() in refused:
+        raise HostLightingIncompatibleError(refused[board_id.upper()])
     return None
 
 
-def list_boards() -> list[BoardListing]:
+def list_boards(refused: Optional[dict[str, str]] = None) -> list[BoardListing]:
     """Identify every connected board this library works with from HELLO and page 0, claiming none of them.
 
+    :param refused: a dict to add the reason to by board ID, for each board with an unsupported protocol version
     :return: a BoardListing per board, with None for a label or firmware version the board did not give
     """
     boards = []
     for info in find_devices():
-        found = _probe(info)
+        found = _probe(info, refused)
         if not found:
             continue
         boards.append(_listing(*found))

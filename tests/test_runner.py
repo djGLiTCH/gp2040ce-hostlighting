@@ -387,6 +387,28 @@ class RefindingWatcher(BoardWatcher):
         self.known = False
 
 
+def test_a_runner_and_a_group_with_a_board_on_an_older_version(monkeypatch):
+    """Test that a runner ends when its board comes back unsupported, and that a group starts none for it."""
+    board = ModelBoard()
+    attach(monkeypatch, board)
+    ended, leave = queue.Queue(), threading.Event()
+    board.hooks.append(once(leave, lambda on: on.unplug()))
+
+    def come_back(board_id):
+        board.version = (hl.PROTOCOL_MAJOR, hl.PROTOCOL_MINIMUM_MINOR - 1)
+        board.replug()
+        return hl.find_board(board_id)
+    runner = SessionRunner(Session(hl.open_device(), 'host', reopen=come_back), on_end=ended.put, poll_seconds=0.01)
+    runner.start()
+    leave.set()
+    assert isinstance(ended.get(timeout=10), hl.HostLightingIncompatibleError)
+    runner.close()
+    watcher = RefindingWatcher(board.board_id.hex().upper())
+    group = SessionGroup(lambda device: Session(device, 'group'), watcher=watcher)
+    assert group.poll() == (frozenset(), frozenset()) and not group.runners
+    group.close()
+
+
 def test_a_group_warns_once_of_a_held_board_and_backs_its_retries_off(monkeypatch, caplog):
     """Test that a held board is warned of once, then logged at debug, and tried after a doubling wait."""
     held = ModelBoard()
@@ -558,6 +580,22 @@ def test_a_cancelled_async_start_closes_the_runner(monkeypatch):
     release.set()
     assert until(lambda: session.runner._stop.is_set() and not session.runner.running)
     assert until(lambda: board.holder_token == 0)
+
+
+def test_the_watcher_asks_a_board_it_refuses_once(monkeypatch, caplog):
+    """Test that a board with an unsupported protocol version is asked once, and again after it was away."""
+    board = FakeBoard()
+    attach(monkeypatch, board)
+    version, board.version = board.version, (hl.PROTOCOL_MAJOR, hl.PROTOCOL_MINIMUM_MINOR - 1)
+    watcher = BoardWatcher()
+    for _ in range(PROBE_TRIES):
+        assert watcher.poll() == (frozenset(), frozenset())
+    assert len(board.sent(hl.CMD_HELLO)) == 1 and caplog.text.count('not opened: board') == 1
+    board.unplug()
+    watcher.poll()
+    board.replug()
+    board.version = version
+    assert watcher.poll() == (frozenset({board.board_id.hex().upper()}), frozenset())
 
 
 def test_the_watcher_gives_up_on_an_interface_that_is_not_a_board(monkeypatch):

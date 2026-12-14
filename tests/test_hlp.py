@@ -20,6 +20,7 @@ import pytest
 
 from gp2040ce_hostlighting import protocol as hl
 from gp2040ce_hostlighting import records
+from gp2040ce_hostlighting.testing import FakeBoard, attach
 from gp2040ce_hostlighting.tools import commands, hlp
 
 
@@ -133,7 +134,7 @@ def _typed(*lines):
 def test_hlp_menu_confirms_input_mode_after_its_checks(hlp_run_on_fake_board, hlp_fake_board, capsys, monkeypatch):
     """Test that the menu asks before an input mode switch only once page 2's checks pass, after any boot holds."""
     monkeypatch.setenv('COLUMNS', '200')
-    monkeypatch.setattr(hlp, 'list_boards', lambda: [_board('433030343237362E')])
+    monkeypatch.setattr(hlp, 'list_boards', lambda refused: [_board('433030343237362E')])
     # not accepted, then without the lighting interface (refused, no --force), then Keyboard declined, then confirmed
     monkeypatch.setattr(sys, 'stdin', _typed('input-mode 5', 'input-mode 4', 'input-mode 3', 'n', 'input-mode 3', 'y',
                                              'q'))
@@ -153,7 +154,7 @@ def test_hlp_menu_confirms_input_mode_after_its_checks(hlp_run_on_fake_board, hl
 def test_hlp_menu_picks_the_board_and_runs_commands(hlp_run_on_fake_board, capsys, monkeypatch):
     """Test the menu on one board: picked alone, then a command by number, run at once, and a whole command."""
     monkeypatch.setenv('COLUMNS', '200')
-    monkeypatch.setattr(hlp, 'list_boards', lambda: [_board('433030343237362E')])
+    monkeypatch.setattr(hlp, 'list_boards', lambda refused: [_board('433030343237362E')])
     monkeypatch.setattr(sys, 'stdin', _typed(_number('ping'), 'hlp-ping --board-id 4330', 'q'))
     hlp_run_on_fake_board(hlp.main)
     out = capsys.readouterr().out
@@ -179,7 +180,7 @@ def test_hlp_menu_reads_each_form_and_reports_each_ending(monkeypatch, capsys):
     monkeypatch.setitem(hlp.COMMANDS, 'fill', record)
     monkeypatch.setitem(hlp.COMMANDS, 'reboot', record)
     monkeypatch.setitem(hlp.COMMANDS, 'caps', record)
-    monkeypatch.setattr(hlp, 'list_boards', lambda: [_board('B1'), _board('B2')])
+    monkeypatch.setattr(hlp, 'list_boards', lambda refused: [_board('B1'), _board('B2')])
     monkeypatch.setattr(sys, 'stdin', _typed('2', 'pong', '', 'fill', '?', r'-P C:\proto "two words"', 'fill fail',
                                              'hlp fill stop', f"{_number('fill')} message", 'fill "open', 'b', '1',
                                              'reboot gamepad',
@@ -205,7 +206,7 @@ def test_hlp_menu_waits_for_a_board(monkeypatch, capsys):
     seen = []
     looks = iter([[], hlp.HostLightingError('no HID access'), [_board('B1'), _board('B2')], [_board('B3')]])
 
-    def look():
+    def look(refused):
         found = next(looks)
         if isinstance(found, Exception):
             raise found
@@ -219,6 +220,26 @@ def test_hlp_menu_waits_for_a_board(monkeypatch, capsys):
     assert 'No board found. Connect a board' in out and 'error: no HID access' in out
     assert 'No board chosen. b to choose one.' in out and out.count('board: none chosen') == 4
     assert seen == [['hlp ping'], ['hlp ping', '--board-id', 'B3']]
+
+
+def test_hlp_menu_says_when_a_board_needs_newer_firmware(monkeypatch, capsys, caplog):
+    """Test that a board the app refuses is not called missing, and that one it works with is still used."""
+    older, board = FakeBoard(), FakeBoard()
+    older.board_id, older.version = bytes(8), (hl.PROTOCOL_MAJOR, hl.PROTOCOL_MINIMUM_MINOR - 1)
+    attach(monkeypatch, older, board)
+    board.unplug()
+    monkeypatch.setattr(sys, 'argv', ['hlp'])
+    monkeypatch.setattr(sys, 'stdin', _typed('q'))
+    hlp.main()
+    out = capsys.readouterr().out
+    assert "No board with supported firmware found. Update the board's firmware, then r to look again." in out
+    assert 'Connect a board' not in out and 'board: none chosen' in out
+    assert caplog.text.count('not opened: board 0000000000000000 speaks protocol 2.0') == 1
+    board.replug()
+    monkeypatch.setattr(sys, 'stdin', _typed('q'))
+    hlp.main()
+    out = capsys.readouterr().out
+    assert 'Using board 1, the only one found.' in out and 'firmware found' not in out
 
 
 def test_hlp_menu_cancels_and_carries_on(monkeypatch, capsys):
@@ -235,7 +256,7 @@ def test_hlp_menu_cancels_and_carries_on(monkeypatch, capsys):
         if sys.argv[-1] == 'boom':
             raise RuntimeError('boom')
 
-    def look():
+    def look(refused):
         found = next(looks)
         if found is KeyboardInterrupt:
             raise KeyboardInterrupt
@@ -288,7 +309,7 @@ def test_hlp_menu_shows_the_licences(monkeypatch, capsys, tmp_path):
     """Test that l, licences or licenses at the menu prints the licence and the notices, then the prompt follows."""
     _bundle(tmp_path)
     monkeypatch.setattr(sys, '_MEIPASS', str(tmp_path), raising=False)
-    monkeypatch.setattr(hlp, 'list_boards', lambda: [_board('B1')])
+    monkeypatch.setattr(hlp, 'list_boards', lambda refused: [_board('B1')])
     monkeypatch.setattr(sys, 'stdin', _typed('l', 'licences', 'Licenses', 'q'))
     monkeypatch.setattr(sys, 'argv', ['hlp'])
     hlp.main()
@@ -300,7 +321,7 @@ def test_hlp_menu_shows_the_licences(monkeypatch, capsys, tmp_path):
 def test_hlp_menu_fits_80_columns_and_shows_real_usage(monkeypatch, capsys):
     """Test that the menu wraps to an 80-column terminal, and the usage of a real command that needs arguments."""
     monkeypatch.setenv('COLUMNS', '80')
-    monkeypatch.setattr(hlp, 'list_boards', lambda: [_board('B1')])
+    monkeypatch.setattr(hlp, 'list_boards', lambda refused: [_board('B1')])
     monkeypatch.setattr(sys, 'stdin', _typed('fill', '', 'q'))
     monkeypatch.setattr(sys, 'argv', ['hlp'])
     hlp.main()

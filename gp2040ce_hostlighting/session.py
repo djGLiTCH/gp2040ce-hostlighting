@@ -439,7 +439,8 @@ class Session:
         looked for, or does not answer yet is looked for again at the next call.
 
         :return: whether the board is back
-        :raises HostLightingIncompatibleError: when the board came back without what the session requires
+        :raises HostLightingIncompatibleError: when the board came back with an unsupported protocol version, or
+            without what the session requires
         """
         if self.claim is not None:
             self.claim.let_lapse()      # the claim on the board that left ends at its keepalive timeout
