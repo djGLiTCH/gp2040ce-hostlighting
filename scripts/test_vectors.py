@@ -533,7 +533,7 @@ def generate() -> dict[str, Any]:
                         'model_only': scenario in MODEL_ONLY, 'events_compared': scenario in EVENTS_COMPARED,
                         'idle_compared': scenario in IDLE_COMPARED, 'setup': SETUP.get(scenario),
                         'generation_at_start': gen0, 'takeover_number_at_start': number0, 'steps': d.steps})
-    return {'protocol': '2.0', 'source': 'gp2040ce_hostlighting.testing.ModelBoard',
+    return {'protocol': '2.1', 'source': 'gp2040ce_hostlighting.testing.ModelBoard',
             'reports': 'hex, 64 bytes each, without the leading report ID 0x00 Windows adds', 'vectors': vectors}
 
 
@@ -557,7 +557,7 @@ def view(report: str, gen0: int, number0: int, idle: bool = False, keyboard: boo
     """Give what a board's own state cannot change in a report.
 
     Page 1's idle flag, and HELLO's SET_KEYBOARD_MAPPING bit, which follows the board's settings, are in it only
-    when asked.
+    when asked. HELLO's minor version is left out.
     """
     r = bytearray.fromhex(report)
     if r[0] == hl.CMD_HELLO | hl.REPLY_FLAG and not keyboard:
@@ -575,7 +575,7 @@ def view(report: str, gen0: int, number0: int, idle: bool = False, keyboard: boo
         echo = (command, status, r[3], r[4:6].hex())
         return echo + _state(r, gen0, number0, idle) if r[3] == hl.PAGE_STATE and status == hl.STATUS_OK else echo
     if command == hl.CMD_HELLO:
-        return (command, status, r[3:9].hex(), r[17], r[18:45].hex())
+        return (command, status, r[3:8].hex(), r[17], r[18:45].hex())
     if command == hl.CMD_STAGE:
         return (command, status, r[3], r[4], r[5:9].hex())
     return (command, status)

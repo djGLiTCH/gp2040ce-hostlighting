@@ -83,7 +83,7 @@ def test_encode_address_widths():
 def test_decode_hello():
     """Test the HELLO reply: magic, version, board ID, queue limit and capability sets."""
     hello = hl.decode_hello(hello_reply())
-    assert hello.magic == b'GPHL' and (hello.major, hello.minor) == (2, 0)
+    assert hello.magic == b'GPHL' and (hello.major, hello.minor) == (2, 1)
     assert hello.board_id == '433030343237362E' and hello.reply_queue_limit == 16
     assert hello.request_flags == {0, 1, 2, 3, 4, 5, 6}     # four flags and the claim generation's three bits
     assert 0x33 in hello.commands and 0x71 in hello.commands and 0x06 not in hello.commands
@@ -187,13 +187,20 @@ def test_decode_other_pages():
     holds = [boot_hold_record(hl.BOOT_HOLD_UF2_BOOTLOADER, actions=(13, 14, 1)),
              boot_hold_record(hl.BOOT_HOLD_WEB_CONFIGURATOR, locked=1, actions=(14,)),
              boot_hold_record(hl.BOOT_HOLD_INPUT_MODE, 17, 2, pins=(1 << 7) | (1 << 8))]
-    assert hl.decode_records(page_reply(hl.PAGE_BOOT_HOLDS, holds)) == (
+    assert (hl.decode_records(page_reply(hl.PAGE_BOOT_HOLDS, holds)) +      # two records a reply
+            hl.decode_records(page_reply(hl.PAGE_BOOT_HOLDS, holds, start=2))) == (
         records.BootHoldRecord(ordinal=0, target=records.BootTarget(kind=2, mode=None, profile=None, locked=False),
                                hold=records.BootHold(source=0, actions=(13, 14, 1), pins=())),
         records.BootHoldRecord(ordinal=1, target=records.BootTarget(kind=1, mode=None, profile=None, locked=True),
                                hold=records.BootHold(source=0, actions=(14,), pins=())),
         records.BootHoldRecord(ordinal=2, target=records.BootTarget(kind=0, mode=17, profile=2, locked=False),
                                hold=records.BootHold(source=1, actions=(), pins=(7, 8))))
+    # the pin mask is 64-bit, its low byte first
+    holds = [boot_hold_record(hl.BOOT_HOLD_WEB_CONFIGURATOR, pins=1 << 40),
+             boot_hold_record(hl.BOOT_HOLD_INPUT_MODE, 4, pins=(1 << 5) | (1 << 31) | (1 << 32) | (1 << 47))]
+    assert holds[0][1][7:].hex() == '0000000000010000'
+    (high, both) = hl.decode_records(page_reply(hl.PAGE_BOOT_HOLDS, holds))
+    assert high.hold.pins == (40,) and both.hold.pins == (5, 31, 32, 47)
     (summary,) = hl.decode_records(page_reply(hl.PAGE_SUMMARY, [summary_record(usb_host=1)]))
     assert summary.summary.usb_host and not summary.summary.white_channel   # page 8 flag bit 1
     (summary,) = hl.decode_records(page_reply(hl.PAGE_SUMMARY, [summary_record()]))
@@ -591,6 +598,27 @@ def test_open_device_selects_by_board_id_and_major(monkeypatch):
         hl.open_device()
     assert absent.value.boards == () and absent.value.other_majors == (hl.USAGE_PROTOCOL_1,)
     assert absent.value.interfaces == 0
+
+
+def test_a_board_below_the_minimum_version_is_refused(monkeypatch):
+    """Test that a board with an older minor version is not opened or listed, and that the error says why."""
+    board, older = FakeBoard(), FakeBoard()
+    older.board_id, older.version = bytes(8), (hl.PROTOCOL_MAJOR, hl.PROTOCOL_MINIMUM_MINOR - 1)
+    boards = {b'a': older}
+    monkeypatch.setattr(hl, 'find_devices', lambda: [{'path': path} for path in boards])
+    monkeypatch.setattr(hl, 'HostLightingDevice', lambda path: fake_device(boards[path]))
+    reason = (r'board 0{16} speaks protocol 2\.0, and this library needs 2\.1 or a later 2\.x version\. '
+              r"Update the board's firmware$")
+    with pytest.raises(hl.HostLightingBoardSelectionError, match='^' + reason) as refused:
+        hl.open_device()
+    assert refused.value.boards == () and refused.value.interfaces == 1 and not older.opened
+    assert hl.list_boards() == [] and hl.find_board('0' * 16) is None
+    with pytest.raises(hl.HostLightingIncompatibleError, match=reason):
+        hl.require_capabilities(fake_device(older).hello(), hl.Requirements())
+    boards[b'b'] = board                        # a board it works with is opened past the older one
+    assert hl.open_device().handle is board
+    with pytest.raises(hl.HostLightingBoardSelectionError, match="matches ID prefix '00'. " + reason):
+        hl.open_device('00')
 
 
 def test_find_board_opens_only_the_whole_id(monkeypatch):

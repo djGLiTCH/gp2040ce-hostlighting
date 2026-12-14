@@ -224,7 +224,7 @@ def test_capabilities_are_named_and_required():
     hl.require_capabilities(hello, hl.Requirements(events=frozenset({hl.EVENT_STATE_CHANGED})))
     with pytest.raises(hl.HostLightingIncompatibleError, match=r'does not offer command 0x06, request flag bit 7'):
         hl.require_capabilities(hello, needs)
-    with pytest.raises(hl.HostLightingIncompatibleError, match='speaks protocol 3.0'):
+    with pytest.raises(hl.HostLightingIncompatibleError, match=r'speaks protocol 3\.1'):
         hl.require_capabilities(hl.decode_hello(hello_reply(major=3)), hl.Requirements())
     both = hl.Requirements(pages=frozenset({1})).union(hl.Requirements(pages=frozenset({8}), events=frozenset({0})))
     assert (both.pages, both.events) == ({1, 8}, {0})
@@ -258,9 +258,9 @@ def test_several_boards_are_listed_by_label(monkeypatch):
     attach(monkeypatch, first, second, older)
     assert hl.list_boards() == [
         hl.BoardListing(board_id='433030343237362E', board_label='Haute42 COSMOX M Ultra',
-                        firmware_version='v0.7.12-88-ga83f820', major=2, minor=0),
+                        firmware_version='v0.7.12-88-ga83f820', major=2, minor=1),
         hl.BoardListing(board_id='4330313435393032', board_label='Haute42 COSMOX',
-                        firmware_version='v0.7.12-88-ga83f820', major=2, minor=0)]
+                        firmware_version='v0.7.12-88-ga83f820', major=2, minor=1)]
     with pytest.raises(hl.HostLightingError, match=r'433030343237362E \(Haute42 COSMOX M Ultra\), 4330313435393032 '
                                                    r'\(Haute42 COSMOX\)\. Choose one by a board ID prefix'):
         hl.open_device('43')

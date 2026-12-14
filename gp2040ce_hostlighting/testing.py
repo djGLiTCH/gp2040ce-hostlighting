@@ -136,7 +136,7 @@ def boot_hold_record(kind: int, mode: int = 0xFF, profile: int = 0xFF, locked: i
     """One page 4 record as its two groups: buttons by action, or a pin mask when pins is given."""
     slots = list(actions) + [-0x8000] * (3 - len(actions))
     return [bytes([kind, mode, profile, locked]),
-            bytes([hl.BOOT_HOLD_PINS if pins else hl.BOOT_HOLD_BUTTONS]) + struct.pack('<hhhI', *slots, pins)]
+            bytes([hl.BOOT_HOLD_PINS if pins else hl.BOOT_HOLD_BUTTONS]) + struct.pack('<hhhQ', *slots, pins)]
 
 
 def control_record(key: int, action: int, duplicated: int = 0, lit: int = 1, instance: int = 1,
@@ -210,7 +210,7 @@ def _bitmap(members: Iterable[int], size: int) -> bytes:
 
 
 def hello_reply(sequence: int = 1, major: int = 2, board_id: bytes = BOARD_ID, events_enabled: int = 0,
-                reply_queue_limit: int = 16, *, magic: bytes = hl.MAGIC, minor: int = 0,
+                reply_queue_limit: int = 16, *, magic: bytes = hl.MAGIC, minor: int = 1,
                 request_flags: Iterable[int] = HELLO_REQUEST_FLAGS, commands: Iterable[int] = HELLO_COMMANDS,
                 pages: Iterable[int] = HELLO_PAGES, addressing_modes: Iterable[int] = HELLO_ADDRESSING_MODES,
                 pixel_formats: Iterable[int] = HELLO_PIXEL_FORMATS, events: Iterable[int] = HELLO_EVENTS) -> bytes:
@@ -305,7 +305,7 @@ class FakeBoard:
         self.names: Optional[list[list[bytes]]] = None
         # what HELLO lists. A command or page left out answers as one the firmware lacks
         self.magic = hl.MAGIC
-        self.version = (2, 0)
+        self.version = (2, 1)
         self.request_flags = set(HELLO_REQUEST_FLAGS)
         self.commands = set(HELLO_COMMANDS)
         self.pages = set(HELLO_PAGES)

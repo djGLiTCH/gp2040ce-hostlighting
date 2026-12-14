@@ -29,7 +29,7 @@ def test_caps_prints_every_page(hlp_run_on_fake_board, capsys, monkeypatch):
     monkeypatch.setattr(tools, 'enum_names', lambda device=None: names)
     hlp_run_on_fake_board(tools.caps)
     out = capsys.readouterr().out
-    assert 'protocol 2.0, board ID 433030343237362E, reply queue limit 16' in out
+    assert 'protocol 2.1, board ID 433030343237362E, reply queue limit 16' in out
     assert 'firmware version: v0.7.12-88-ga83f820' in out
     assert 'input mode 0 (INPUT_MODE_XINPUT), profile 1, player 1, animation 0, D-pad mode 0, brightness step 5' \
         in out
@@ -167,7 +167,7 @@ def test_reboots_and_ping(hlp_run_on_fake_board, hlp_fake_board, capsys):
     hlp_run_on_fake_board(tools.ping)
     out = capsys.readouterr().out
     assert 'Haute42 COSMOX M Ultra (v0.7.12-88-ga83f820), board ID 433030343237362E' in out
-    assert 'magic GPHL, protocol 2.0, reply queue limit 16' in out and '100 round trips' in out
+    assert 'magic GPHL, protocol 2.1, reply queue limit 16' in out and '100 round trips' in out
 
 
 def test_enum_names_needs_proto_files(monkeypatch):
@@ -858,12 +858,21 @@ def test_boot_holds_note_up_in_an_analog_dpad_mode(hlp_run_on_fake_board, hlp_fa
     assert note not in capsys.readouterr().out                       # the way back has no Up hold here
 
 
+def test_boot_holds_print_every_pin(hlp_run_on_fake_board, hlp_fake_board, capsys):
+    """Test that a pin hold shows its pins below and above GPIO 31."""
+    hlp_fake_board.boot_holds = [boot_hold_record(hl.BOOT_HOLD_UF2_BOOTLOADER, pins=1 << 40),
+                                 boot_hold_record(hl.BOOT_HOLD_INPUT_MODE, 4, pins=(1 << 5) | (1 << 33))]
+    hlp_run_on_fake_board(tools.caps, '--page', 'boot-holds')
+    assert capsys.readouterr().out.splitlines()[1:] == ['  the UF2 bootloader: hold pins GP40',
+                                                        '  input mode 4 (PS4): hold pins GP5, GP33']
+
+
 def test_caps_prints_the_pages_chosen(hlp_run_on_fake_board, hlp_fake_board, capsys):
     """Test hlp-caps --page: the pages named or numbered, once each in that order, without HELLO; JSON with them."""
     hlp_run_on_fake_board(tools.caps, '--page', 'keyboard', '--page', '10', '--page', 'Keyboard')
     out = capsys.readouterr().out
     assert out.startswith('page 11 (keyboard mapping): ') and '\npage 10 (controls): ' in out
-    assert out.count('page 11') == 1 and 'protocol 2.0' not in out and 'page 12' not in out
+    assert out.count('page 11') == 1 and 'protocol 2.1' not in out and 'page 12' not in out
     hlp_run_on_fake_board(tools.caps, '--page', 'names')
     assert 'GpioAction' in capsys.readouterr().out             # asking for page 3 reads it
     hlp_run_on_fake_board(tools.caps, '--page', 'lights', '--json')

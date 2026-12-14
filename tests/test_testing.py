@@ -106,7 +106,7 @@ def test_hello_lists_what_the_board_lists_and_the_rest_answers_as_absent(board_t
     board = board_type()
     device = fake_device(board)
     hello = device.hello()
-    assert (hello.major, hello.minor, hello.commands) == (2, 0, frozenset(HELLO_COMMANDS))
+    assert (hello.major, hello.minor, hello.commands) == (2, 1, frozenset(HELLO_COMMANDS))
     board.version = (2, 3)
     board.commands.discard(hl.CMD_SET_PROFILE)
     board.pages.discard(hl.PAGE_ANIMATIONS)

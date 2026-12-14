@@ -48,6 +48,21 @@ def test_the_comparison_finds_a_changed_reply_and_a_missing_event():
     assert script.compare(vector, quiet, *start)[0].startswith('  events: ')
 
 
+def test_the_comparison_takes_another_minor_version_but_not_another_major():
+    """Test that a replay passes a board with another minor version, and reports one with another major version."""
+    script = load_script()
+    vector = next(vector for vector in script.generate()['vectors'] if vector['name'] == 'hello')
+    start = vector['generation_at_start'], vector['takeover_number_at_start']
+
+    def replay(major: int, minor: int) -> list[str]:
+        reply = bytearray.fromhex(vector['steps'][0]['reports'][0])
+        reply[7:9] = bytes([major, minor])
+        return script.compare(vector, [dict(vector['steps'][0], reports=[reply.hex()])], *start)
+
+    assert replay(2, 9) == []
+    assert replay(3, 1)[0].startswith('  HELLO')
+
+
 def test_the_vectors_file_alone_replays_on_the_model():
     """Test that vectors.json alone is enough: its setup, waits, board actions and reads give its reports."""
     script = load_script()

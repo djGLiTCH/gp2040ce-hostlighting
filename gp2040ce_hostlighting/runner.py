@@ -362,7 +362,7 @@ class AsyncSession:
 
 
 class BoardWatcher:
-    """Follow the protocol 2 boards on the bus by board ID.
+    """Follow the boards on the bus that this library works with, by board ID.
 
     Each poll enumerates the interfaces, which sends nothing, and opens only an interface not seen before, for
     its HELLO's board ID. One that does not answer as a board is tried again at the next poll, PROBE_TRIES times

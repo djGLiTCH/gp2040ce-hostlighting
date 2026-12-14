@@ -8,7 +8,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 See LICENSES/GPL-3.0-or-later.txt at the repository root.
 -->
 
-# HLP 2.0 test vectors
+# HLP 2.1 test vectors
 
 Exact request and reply reports for HELLO, the claim and its refusals,
 `KEEPALIVE`, lost replies, staging at the LED limit, a stale state token,
@@ -68,6 +68,7 @@ scenario's start, or not at all:
 
 - the claim generation (`CLAIM` reply `[29]`, status 4 reply `[24]`, page 1
   `+31`) and the takeover number (page 1 `+7`): as steps from the start
+- the minor version (`HELLO` `[8]`), which grows with each addition
 - the board ID (`HELLO` `[9..16]`), the subscription (`HELLO` `[45..46]`), the
   state token (page replies `[60..63]`), the records of every page but page 1,
   and page 1's input mode, profile, player, animation, brightness and D-pad
@@ -92,11 +93,11 @@ scenario's start, or not at all:
 
 A replay compares each reply's command and status, a status 2 offset, the
 holder a status 4 or `CLAIM` reply shows, `CLAIM`'s echo, `HELLO`'s magic,
-version, reply queue limit and capabilities, `STAGE`'s outcome, a page reply's
-page and start, and page 1's frame-shown and unsaved bits, takeover number,
-holder and settings. Where `idle_compared` is true it compares page 1's idle
-flag too. Where `events_compared` is true it compares the events in order, as
-page 1 is compared.
+major version, reply queue limit and capabilities, `STAGE`'s outcome, a page
+reply's page and start, and page 1's frame-shown and unsaved bits, takeover
+number, holder and settings. Where `idle_compared` is true it compares page 1's
+idle flag too. Where `events_compared` is true it compares the events in order,
+as page 1 is compared.
 
 ## Vectors
 

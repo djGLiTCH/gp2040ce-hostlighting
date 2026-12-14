@@ -72,7 +72,8 @@ from gp2040ce_hostlighting.records import (AnimationRecord, BoardListing, BootHo
 
 __all__ = [
     # the interface, framing and replies
-    'USAGE_PAGE', 'USAGE', 'USAGE_PROTOCOL_1', 'REPORT_SIZE', 'MAGIC', 'PROTOCOL_MAJOR', 'REPLY_FLAG', 'EVENT_MARKER',
+    'USAGE_PAGE', 'USAGE', 'USAGE_PROTOCOL_1', 'REPORT_SIZE', 'MAGIC', 'PROTOCOL_MAJOR', 'PROTOCOL_MINIMUM_MINOR',
+    'REPLY_FLAG', 'EVENT_MARKER',
     'build_request', 'match_reply', 'is_event',
     # commands, flags, statuses, events
     'CMD_HELLO', 'CMD_GET_PAGE', 'CMD_CLAIM', 'CMD_CONFIGURE', 'CMD_SUBSCRIBE', 'CMD_STAGE', 'CMD_UNSTAGE', 'CMD_FILL',
@@ -136,6 +137,7 @@ USAGE_PROTOCOL_1 = 0x004C       # the usage pre-release protocol 1.x firmware pr
 REPORT_SIZE = 64
 MAGIC = b'GPHL'
 PROTOCOL_MAJOR = 2
+PROTOCOL_MINIMUM_MINOR = 1      # a board with an older minor version is refused
 
 # commands, grouped by function
 CMD_HELLO = 0x01                # session and discovery, 0x01-0x0F
@@ -213,7 +215,7 @@ PAGE_GROUPS = {
     PAGE_STATE: (10, 22, 4),
     PAGE_INPUT_MODES: (2, 22, 3, 3, 3),
     PAGE_NAMES: (3, 40),
-    PAGE_BOOT_HOLDS: (4, 11),
+    PAGE_BOOT_HOLDS: (4, 15),
     PAGE_SUMMARY: (30, 8),
     PAGE_PROFILES: (18,),
     PAGE_CONTROLS: (4, 4, 6, 4),
@@ -717,8 +719,8 @@ def _boot_target(data: bytes) -> BootTarget:
 
 def _boot_hold(data: bytes) -> BootHold:
     actions = tuple(a for a in struct.unpack_from('<hhh', data, 1) if a != -0x8000)
-    mask = _u32(data, 7)
-    return BootHold(source=data[0], actions=actions, pins=tuple(p for p in range(32) if mask & (1 << p)))
+    (mask,) = struct.unpack_from('<Q', data, 7)
+    return BootHold(source=data[0], actions=actions, pins=tuple(p for p in range(64) if mask & (1 << p)))
 
 
 def _enum_value(data: bytes) -> EnumValue:
@@ -1012,7 +1014,7 @@ class HostLightingUnansweredError(HostLightingDisconnectedError):
 
 
 class HostLightingIncompatibleError(HostLightingError):
-    """The board speaks another protocol major, lacks a capability the host requires, or has another page layout."""
+    """The board has an unsupported protocol version or page layout, or lacks a capability the host requires."""
 
 
 class HostLightingMagicError(HostLightingIncompatibleError):
@@ -1045,7 +1047,7 @@ class HostLightingBoardSelectionError(HostLightingError):
 
     A host can word its own message from what was found. `matched` is empty, or holds the boards the prefix left
     to choose between. `interfaces` counts the protocol 2 interfaces found, answering or not, so 0 means none was
-    found and a count with no `boards` means none answered.
+    found and a count with no `boards` means none answered as a board this library works with.
     """
 
     def __init__(self, message: str, board_id_prefix: str, boards: tuple[BoardListing, ...],
@@ -1054,7 +1056,7 @@ class HostLightingBoardSelectionError(HostLightingError):
 
         :param message: the library's message
         :param board_id_prefix: the board ID prefix asked for
-        :param boards: a BoardListing for each protocol 2 board found
+        :param boards: a BoardListing for each board found that this library works with
         :param matched: the boards among them the prefix matches
         :param other_majors: the usage of each interface that speaks another protocol major
         :param interfaces: how many protocol 2 interfaces were found, answering or not
@@ -2018,10 +2020,20 @@ def _no_interface(usages: tuple[int, ...]) -> str:
             "enabled")
 
 
-def _probe(info: dict[str, Any]) -> Optional[tuple[Hello, HostLightingDevice]]:
-    """Open one interface and keep it when it answers HELLO as a protocol 2 board.
+def _version_error(hello: Hello) -> Optional[str]:
+    """Say why this library does not work with a board's protocol version, or None when it does."""
+    if hello.major == PROTOCOL_MAJOR and hello.minor >= PROTOCOL_MINIMUM_MINOR:
+        return None
+    return (f"board {hello.board_id} speaks protocol {hello.major}.{hello.minor}, and this library needs "
+            f"{PROTOCOL_MAJOR}.{PROTOCOL_MINIMUM_MINOR} or a later {PROTOCOL_MAJOR}.x version" +
+            (". Update the board's firmware" if hello.major <= PROTOCOL_MAJOR else ''))
+
+
+def _probe(info: dict[str, Any], refused: Optional[list[str]] = None) -> Optional[tuple[Hello, HostLightingDevice]]:
+    """Open one interface and keep it when it answers HELLO as a board this library works with.
 
     :param info: a hidapi enumeration dict
+    :param refused: a list to add the reason to, for a board with an unsupported protocol version
     :return: (its HELLO, the opened device), or None, with the device closed
     """
     try:
@@ -2035,10 +2047,12 @@ def _probe(info: dict[str, Any]) -> Optional[tuple[Hello, HostLightingDevice]]:
     except (HostLightingError, OSError):
         device.close()
         return None
-    if hello.major == PROTOCOL_MAJOR:
+    error = _version_error(hello)
+    if error is None:
         return hello, device
-    logger.warning("skipping a board speaking protocol %d.%d. This library speaks %d.x",
-                   hello.major, hello.minor, PROTOCOL_MAJOR)
+    logger.warning("not opened: %s", error)
+    if refused is not None:
+        refused.append(error)
     device.close()
     return None
 
@@ -2079,9 +2093,11 @@ def open_device(board_id_prefix: str = '') -> HostLightingDevice:
     if not infos:
         usages = tuple(find_other_majors())
         raise HostLightingBoardSelectionError(_no_interface(usages), board_id_prefix, (), (), usages, 0)
-    found = [probe for probe in (_probe(info) for info in infos) if probe]
+    refused: list[str] = []
+    found = [probe for probe in (_probe(info, refused) for info in infos) if probe]
     if not found:
-        raise HostLightingBoardSelectionError(_none_answered(len(infos)), board_id_prefix, (), (), (), len(infos))
+        raise HostLightingBoardSelectionError('. '.join(refused) or _none_answered(len(infos)), board_id_prefix,
+                                              (), (), (), len(infos))
     matching = [hello.board_id for hello, _ in found if hello.board_id.startswith(board_id_prefix.upper())]
     if len(matching) == 1:
         for hello, device in found:
@@ -2091,7 +2107,7 @@ def open_device(board_id_prefix: str = '') -> HostLightingDevice:
     boards = tuple(_listing(hello, device) for hello, device in found)
     matched = tuple(board for board in boards if board.board_id in matching)
     if not matched:
-        message = f"no board speaking protocol {PROTOCOL_MAJOR}.x matches ID prefix '{board_id_prefix}'"
+        message = '. '.join([f"no board this library works with matches ID prefix '{board_id_prefix}'", *refused])
     else:
         named = ', '.join(f"{board.board_id} ({board.board_label})" if board.board_label else board.board_id
                           for board in matched)
@@ -2103,7 +2119,7 @@ def find_board(board_id: str) -> Optional[HostLightingDevice]:
     """Open the board with this whole factory board ID, if it is connected.
 
     :param board_id: the HELLO factory board ID, 16 hex digits in either case
-    :return: an opened HostLightingDevice, or None when no connected protocol 2 board has that ID
+    :return: an opened HostLightingDevice, or None when no connected board this library works with has that ID
     :raises ValueError: for an ID that is not 16 digits
     """
     if len(board_id) != 16:
@@ -2118,7 +2134,7 @@ def find_board(board_id: str) -> Optional[HostLightingDevice]:
 
 
 def list_boards() -> list[BoardListing]:
-    """Identify every connected protocol 2 board from HELLO and page 0, claiming none of them.
+    """Identify every connected board this library works with from HELLO and page 0, claiming none of them.
 
     :return: a BoardListing per board, with None for a label or firmware version the board did not give
     """
@@ -2151,7 +2167,7 @@ def _capability(bitmap: str, member: int) -> str:
 def missing_capabilities(hello: Hello, requirements: Requirements) -> list[str]:
     """Name each capability a host requires that a board's HELLO does not list.
 
-    A host gates on HELLO's bitmaps and never on the minor version.
+    A host gates on HELLO's bitmaps, once the board has a protocol version this library works with.
 
     :param hello: the board's HELLO
     :param requirements: what the host uses
@@ -2162,15 +2178,15 @@ def missing_capabilities(hello: Hello, requirements: Requirements) -> list[str]:
 
 
 def require_capabilities(hello: Hello, requirements: Requirements) -> None:
-    """Refuse a board of another major, or one that lacks a capability a host requires.
+    """Refuse a board with an unsupported protocol version, or one that lacks a capability a host requires.
 
     :param hello: the board's HELLO
     :param requirements: what the host uses
     :raises HostLightingIncompatibleError: naming what is missing
     """
-    if hello.major != PROTOCOL_MAJOR:
-        raise HostLightingIncompatibleError(f"the board speaks protocol {hello.major}.{hello.minor}, and this "
-                                            f"library speaks {PROTOCOL_MAJOR}.x")
+    error = _version_error(hello)
+    if error is not None:
+        raise HostLightingIncompatibleError(error)
     missing = missing_capabilities(hello, requirements)
     if missing:
         raise HostLightingIncompatibleError(f"the board speaks protocol {hello.major}.{hello.minor} and does not "

@@ -127,15 +127,19 @@ shell scripts' line endings LF, `.gitignore` leaves build output out of git, and
 
 ## Specification
 
-`docs/host-lighting.md` is the Host Lighting Protocol 2.0 specification, the
+`docs/host-lighting.md` is the Host Lighting Protocol 2.1 specification, the
 document the Host Lighting add-on adds to GP2040-CE as `docs/host-lighting.md`.
 
 ## Firmware
 
-A board needs GP2040-CE v0.8.0 or later with the Host Lighting add-on. Until
-v0.8.0 is released, builds for every board are on
-[djGLiTCH/GP2040-CE](https://github.com/djGLiTCH/GP2040-CE/releases). Each
-library release names the firmware it supports.
+A board needs GP2040-CE v0.8.0 or later with the Host Lighting add-on enabled.
+The add-on is off by default, and you turn it on in the web configurator. Each
+library release names the firmware it supports. The library refuses a board with
+a protocol version below 2.1, and names the version the board has.
+
+Until GP2040-CE v0.8.0 is released,
+[HLP v2.1](https://github.com/djGLiTCH/GP2040-CE/releases/tag/HLP_v2.1) has test
+builds for every board. Only those builds have the add-on enabled by default.
 
 ## Host implementations
 
@@ -152,7 +156,7 @@ Examples of hosts that speak the protocol:
 
 ## The library
 
-`gp2040ce_hostlighting.protocol` speaks Host Lighting Protocol 2.0 to a board.
+`gp2040ce_hostlighting.protocol` speaks Host Lighting Protocol 2.1 to a board.
 It needs only the `hidapi` package. The library never prints, exits or sets up
 logging. Each module logs to its own logger. Each protocol or device failure
 raises a subclass of `HostLightingError`, and an invalid argument raises
@@ -435,7 +439,7 @@ measurements `hlp-bench` prints.
 
 The `hlp-*` tools talk to a board running the GP2040-CE Host Lighting add-on,
 which exposes a vendor HID interface for driving the board's RGB LEDs from host
-software. They speak Host Lighting Protocol 2.0. `hlp` runs each one as a
+software. They speak Host Lighting Protocol 2.1. `hlp` runs each one as a
 subcommand: `hlp ping` runs `hlp-ping`, and `hlp --help` lists them. With no
 arguments at a console, as when opened from a file manager, `hlp` offers a menu:
 it picks the board, then takes a command by number, by name or as a whole
@@ -611,8 +615,8 @@ Sample usage, from a board with
 
 ```
 % hlp-ping
-Haute42 COSMOX M Ultra (v0.7.12-147-g6650cb8), board ID 433030343237362E
-magic GPHL, protocol 2.0, reply queue limit 16
+Haute42|COSMOX M Ultra Gen 2 (v0.8.0-Beta2-29-gf1690ff), board ID 433030343237362E
+magic GPHL, protocol 2.1, reply queue limit 16
 100 round trips in 200 ms (2.0 ms average)
 
 % hlp-caps
@@ -679,9 +683,9 @@ HELLO:
 Takeover and keepalive:
   ...
   PASS  the takeover ends at the timeout
-        expiry seen after 310 ms (timeout 300)
+        expiry seen after 306 ms (timeout 300)
 ...
-RESULT: ALL PASS (200 passed, 0 failed)
+RESULT: ALL PASS (227 passed, 0 failed)
 
 % hlp-bench
 claim taken

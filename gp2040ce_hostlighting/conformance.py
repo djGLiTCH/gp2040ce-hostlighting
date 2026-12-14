@@ -322,10 +322,10 @@ def _check_hello(device: HostLightingDevice, checks: _Checker) -> Generator[Chec
                               ('pages', 'pages', _PAGES), ('addressing_modes', 'addressing modes', _ADDRESSING),
                               ('pixel_formats', 'pixel formats', _PIXEL_FORMATS), ('events', 'events', _EVENTS)):
         listed = getattr(hello, key)
-        yield checks.check(listed >= wanted, f"{name} bitmap lists all of 2.0's", f"missing {sorted(wanted - listed)}")
+        yield checks.check(listed >= wanted, f"{name} bitmap lists all of 2.1's", f"missing {sorted(wanted - listed)}")
         beyond = listed - wanted - (_OPTIONAL_COMMANDS if key == 'commands' else set())
         if beyond:
-            yield checks.note(f"{name} beyond 2.0: {sorted(beyond)}")
+            yield checks.note(f"{name} beyond 2.1: {sorted(beyond)}")
     if not _lists_keyboard_mapping(hello):
         yield checks.note(f"command 0x{CMD_SET_KEYBOARD_MAPPING:02X} (SET_KEYBOARD_MAPPING) not listed: the board's "
                           "settings do not allow keyboard mapping changes, so its checks are skipped")
@@ -463,6 +463,9 @@ def _check_tables(device: HostLightingDevice, checks: _Checker, token: int) -> G
     for page, key in ((PAGE_PROFILES, 'profiles'), (PAGE_CONTROLS, 'controls'), (PAGE_LIGHTS, 'lights'),
                       (PAGE_ANIMATIONS, 'animations')):
         yield checks.check(len(tables[page]) == getattr(summary, key), f"page {page} total = Summary {key}")
+    enabled = {record.profile.number for record in tables[PAGE_PROFILES] if record.profile.enabled}
+    held = {hold.target.profile for hold in holds if hold.target.profile is not None}
+    yield checks.check(held <= enabled, 'page 4: each profile enabled on page 9', f"{sorted(held - enabled)}")
     controls, lights = tables[PAGE_CONTROLS], tables[PAGE_LIGHTS]
     yield checks.check(summary.lit_controls + summary.unlit_controls == summary.controls, 'lit + unlit = controls')
     yield checks.check(sum(control.input.lit for control in controls) == summary.lit_controls,
@@ -635,7 +638,7 @@ def _check_controls(checks: _Checker, controls: tuple[ControlRecord, ...], light
     yield checks.check(PIN_NONE not in keys, 'no control key is 0xFF (none)')
     later = [key_name(key) for key in keys if decode_key(key)[0] == 'unknown' and key != PIN_NONE]
     if later:
-        yield checks.note(f"keys beyond 2.0: {', '.join(later)}")
+        yield checks.note(f"keys beyond 2.1: {', '.join(later)}")
     lit_elsewhere = [control for control in controls
                      if control.input.lit and control.input.source not in ('gpio', 'hall_effect')]
     yield checks.check(not lit_elsewhere, 'only GPIO and Hall-effect controls are lit')

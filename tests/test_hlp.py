@@ -122,7 +122,7 @@ def _number(name):
 
 def _board(board_id, label='Fake board'):
     """List one board as list_boards() does."""
-    return records.BoardListing(board_id=board_id, board_label=label, firmware_version='v0.7.12', major=2, minor=0)
+    return records.BoardListing(board_id=board_id, board_label=label, firmware_version='v0.7.12', major=2, minor=1)
 
 
 def _typed(*lines):
