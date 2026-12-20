@@ -22,9 +22,12 @@ Both uploads use trusted publishing, so the repository holds no token. They need
 * A GitHub publisher for the project, owner `djGLiTCH`, repository `gp2040ce-hostlighting`: on PyPI with workflow `publish.yml` and environment `pypi`, and on TestPyPI with workflow `release.yml` and environment `testpypi`.
 * In the repository's settings, the environments `pypi` and `testpypi`, each limited to `v*` tags. `pypi` has the owner as required reviewer.
 
-A release carries `hlp-windows-x64.exe`, `hlp-macos-x64.zip`,
-`hlp-macos-arm64.zip`, `hlp-linux-x64.tar.gz` and `hlp-linux-arm64.tar.gz`, each
-platform's `THIRD-PARTY-NOTICES` (inside each archive, and beside the Windows
-app), `hlp-linux-x64-sources.tar.gz` and `hlp-linux-arm64-sources.tar.gz` (the
-source of the GPL-family libraries the Linux apps bundle), the wheel, the sdist
-and `SHA256SUMS.txt`.
+A release carries these files:
+
+* `hlp-windows-x64.exe`, `hlp-macos-x64.zip`, `hlp-macos-arm64.zip`,
+  `hlp-linux-x64.tar.gz` and `hlp-linux-arm64.tar.gz`
+* `THIRD-PARTY-NOTICES` for each platform, inside each archive and beside the
+  Windows app
+* `hlp-linux-x64-sources.tar.gz` and `hlp-linux-arm64-sources.tar.gz`, the
+  source of the GPL-family libraries the Linux apps bundle
+* The wheel, the sdist and `SHA256SUMS.txt`

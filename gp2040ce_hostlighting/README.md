@@ -11,11 +11,11 @@ See LICENSES/GPL-3.0-or-later.txt at the repository root.
 # gp2040ce_hostlighting
 
 The library, imported as `gp2040ce_hostlighting`. The repository's README shows
-how a host uses it; the commands are in [`tools/`](tools/).
+how a host uses it. The commands are in [`tools/`](tools/).
 
 | File | What it does |
 |---|---|
-| `__init__.py` | Marks the package; it imports nothing, so importing the package changes nothing in the program that imports it |
+| `__init__.py` | Marks the package. It imports nothing, so importing the package changes nothing in the program that imports it |
 | `protocol.py` | The protocol: constants, framing, the decoders, the errors, the device (`HostLightingDevice`), board discovery and the capability checks |
 | `records.py` | The records and field groups every decoder returns |
 | `claim.py` | `LightsClaim`, which takes, renews, follows and gives up the claim on a board's lights |

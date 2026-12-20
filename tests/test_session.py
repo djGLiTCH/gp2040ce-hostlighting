@@ -64,7 +64,7 @@ def commands(board, start=0) -> list:
 def test_start_runs_the_host_flow_and_close_gives_up(board):
     """Test HELLO, the pages, CLAIM, CONFIGURE, SUBSCRIBE and page 1, then the give up at the end of a with block."""
     with session_on(board, settings=Settings(keepalive_ms=900)) as session:
-        assert commands(board) == [hl.CMD_HELLO] + [hl.CMD_GET_PAGE] * 9 + [
+        assert commands(board) == [hl.CMD_HELLO] + [hl.CMD_GET_PAGE] * 10 + [
             hl.CMD_CLAIM, hl.CMD_CONFIGURE, hl.CMD_SUBSCRIBE, hl.CMD_GET_PAGE]
         assert board.holder_token == session.claim.token and board.keepalive_ms == 900
         assert session.board_id == testing.BOARD_ID.hex().upper() and len(session.cache.lights) == 2
@@ -85,8 +85,8 @@ def test_a_with_block_with_a_failed_start_closes_the_device(board):
 
 def test_start_checks_what_the_session_and_the_host_need(board):
     """Test that a capability missing from HELLO refuses the start before anything is claimed."""
-    session = session_on(board, require=Requirements(addressing_modes=frozenset({9})))
-    with pytest.raises(hl.HostLightingIncompatibleError, match=r'addressing mode 9'):
+    session = session_on(board, require=Requirements(addressing_modes=frozenset({10})))
+    with pytest.raises(hl.HostLightingIncompatibleError, match=r'addressing mode 10'):
         session.start()
     sent = len(board.requests)
     session.close()
@@ -305,11 +305,11 @@ def test_reconnect_refuses_a_board_back_on_an_older_version(board, monkeypatch):
     """Test that a board back with an unsupported protocol version raises, and is found again once it is updated."""
     attach(monkeypatch, board)
     session = Session(hl.open_device(), 'host', clock=board.time).start()
-    version, board.version = board.version, (hl.PROTOCOL_MAJOR, hl.PROTOCOL_MINIMUM_MINOR - 1)
+    version, board.version = board.version, (hl.PROTOCOL_MAJOR - 1, 0)
     board.unplug()
     assert not session.reconnect()
     board.replug()
-    with pytest.raises(hl.HostLightingIncompatibleError, match=r'speaks protocol 2\.0'):
+    with pytest.raises(hl.HostLightingIncompatibleError, match=r'speaks protocol 0\.0'):
         session.reconnect()
     assert not board.opened
     board.version = version
@@ -451,7 +451,7 @@ def test_reconnect_to_a_board_not_answering_yet_tries_again(board):
     session.reopen = lambda board_id: (_ for _ in ()).throw(OSError('enumeration failed'))
     assert not session.reconnect()
     board.answer, session.reopen = answer, reopen
-    session.require = Requirements(addressing_modes=frozenset({9}))
+    session.require = Requirements(addressing_modes=frozenset({10}))
     with pytest.raises(hl.HostLightingIncompatibleError):
         session.reconnect()
     session.require = Requirements()

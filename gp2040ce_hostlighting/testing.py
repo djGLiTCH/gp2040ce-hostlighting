@@ -75,17 +75,18 @@ def summary_record(led_extent: int = 19, led_limit: int = 100, render_hz: int = 
                    animation_speed_steps: int = 10, button_layout: int = 0, button_layout_right: int = 0,
                    button_layout_orientation: int = 0, grid_width: int = 9, grid_height: int = 6,
                    profiles: int = 3, controls: int = 12, lit_controls: int = 10, unlit_controls: int = 2,
-                   lights: int = 16, animations: int = 3, counters: bytes = bytes(8)) -> list[bytes]:
-    """One page 8 record as its two groups, the Summary and the configuration pages' change counters.
+                   lights: int = 16, animations: int = 3, counters: bytes = bytes(8),
+                   reactive_leds: int = 0) -> list[bytes]:
+    """One page 8 record as its three groups: the Summary, the change counters and page 14's total.
 
-    Each keyword is the field of the same name in records.Summary or Changes.
+    Each keyword is the field of the same name in records.Summary or Changes, or reactive_leds page 14's total.
     """
     return [struct.pack('<HHHBBBBBBBBHHHHHHHH', led_extent, led_limit, render_hz, colour_format,
                         white_channel | usb_host << 1,
                         brightness_maximum, brightness_steps, animation_speed_steps, button_layout,
                         button_layout_right, button_layout_orientation, grid_width, grid_height, profiles, controls,
                         lit_controls, unlit_controls, lights, animations),
-            bytes(counters)]
+            bytes(counters), struct.pack('<H', reactive_leds)]
 
 
 # names enums.proto gives, for the fakes' page 3: the GpioAction values the fakes use, and every LightType
@@ -108,6 +109,8 @@ _OTHER_NAMES = {
                                          'BUTTON_ORIENTATION_SWITCHED'),
     hl.NAMES_NON_PRESSED_EFFECT: ('EFFECT_STATIC_COLOR', 'EFFECT_RAINBOW_SYNCED', 'EFFECT_RAINBOW_ROTATE'),
     hl.NAMES_PRESSED_EFFECT: ('PRESSEDEFFECT_STATIC_COLOR', 'PRESSEDEFFECT_RANDOM'),
+    hl.NAMES_REACTIVE_LED_MODE: ('REACTIVE_LED_STATIC_OFF', 'REACTIVE_LED_STATIC_ON', 'REACTIVE_LED_FADE_IN',
+                                 'REACTIVE_LED_FADE_OUT'),
 }
 
 
@@ -172,6 +175,11 @@ def light_record(first_led: int, led_count: int = 1, kind: int = 0, duplicated: 
             struct.pack('<HH', instance, instances), bytes([x, y]), bytes([slot])]
 
 
+def reactive_led_record(pin: int, action: int, shared: bool = False, down: int = 1, up: int = 0) -> list[bytes]:
+    """One page 14 record. Each keyword is the field of the same name in its group's record class."""
+    return [struct.pack('<BhB', pin, action, hl.REACTIVE_LED_SHARED if shared else 0), bytes([down, up])]
+
+
 def identity_reply(strings: list[str], mask: int = 0xFF, sequence: int = 1, start: int = 0) -> bytes:
     """Build a page 0 reply: strings in bit order while they fit in the 48-byte area.
 
@@ -199,8 +207,8 @@ def identity_reply(strings: list[str], mask: int = 0xFF, sequence: int = 1, star
 HELLO_REQUEST_FLAGS = frozenset(range(7))
 HELLO_COMMANDS = frozenset((0x01, 0x02, 0x03, 0x04, 0x05, 0x10, 0x11, 0x12, 0x13, 0x20, 0x21, 0x30, 0x31, 0x32,
                             0x33, 0x34, 0x70, 0x71))
-HELLO_PAGES = frozenset((0, 1, 2, 3, 4, 8, 9, 10, 11, 12, 13))
-HELLO_ADDRESSING_MODES = frozenset((0, 1, 4, 5, 6, 7))
+HELLO_PAGES = frozenset((0, 1, 2, 3, 4, 8, 9, 10, 11, 12, 13, 14))
+HELLO_ADDRESSING_MODES = frozenset((0, 1, 4, 5, 6, 7, 8, 9))
 HELLO_PIXEL_FORMATS = frozenset((0, 1, 2))
 HELLO_EVENTS = frozenset((0,))
 
@@ -209,8 +217,8 @@ def _bitmap(members: Iterable[int], size: int) -> bytes:
     return sum(1 << member for member in set(members)).to_bytes(size, 'little')
 
 
-def hello_reply(sequence: int = 1, major: int = 2, board_id: bytes = BOARD_ID, events_enabled: int = 0,
-                reply_queue_limit: int = 16, *, magic: bytes = hl.MAGIC, minor: int = 1,
+def hello_reply(sequence: int = 1, major: int = 1, board_id: bytes = BOARD_ID, events_enabled: int = 0,
+                reply_queue_limit: int = 16, *, magic: bytes = hl.MAGIC, minor: int = 0,
                 request_flags: Iterable[int] = HELLO_REQUEST_FLAGS, commands: Iterable[int] = HELLO_COMMANDS,
                 pages: Iterable[int] = HELLO_PAGES, addressing_modes: Iterable[int] = HELLO_ADDRESSING_MODES,
                 pixel_formats: Iterable[int] = HELLO_PIXEL_FORMATS, events: Iterable[int] = HELLO_EVENTS) -> bytes:
@@ -233,6 +241,8 @@ _SUMMARY_LIGHTS = 26
 # the configuration pages' change counters the fakes step: Controls and Lights
 _CHANGES_CONTROLS = hl.PAGE_CONTROLS - hl.PAGE_SUMMARY
 _CHANGES_LIGHTS = hl.PAGE_LIGHTS - hl.PAGE_SUMMARY
+# the entry modes that reach page 14's reactive LEDs, not lights
+_REACTIVE_ADDRESSING = (hl.ADDRESSING_REACTIVE_LED, hl.ADDRESSING_REACTIVE_LED_ACTION)
 # page 11's D-pad records, BUTTON_PRESS_UP to BUTTON_PRESS_RIGHT, which the keyboard interface sends only in the
 # digital D-pad mode (page 1's State +9 DPAD_MODE_DIGITAL, 0)
 _DIRECTION_ACTIONS = frozenset(range(1, 5))
@@ -305,7 +315,7 @@ class FakeBoard:
         self.names: Optional[list[list[bytes]]] = None
         # what HELLO lists. A command or page left out answers as one the firmware lacks
         self.magic = hl.MAGIC
-        self.version = (2, 1)
+        self.version = (1, 0)
         self.request_flags = set(HELLO_REQUEST_FLAGS)
         self.commands = set(HELLO_COMMANDS)
         self.pages = set(HELLO_PAGES)
@@ -339,6 +349,8 @@ class FakeBoard:
                            boot_hold_record(hl.BOOT_HOLD_INPUT_MODE, 3, actions=(12,))]
         self.profiles = [[bytes([1, 1]) + b'Base'.ljust(16, b'\x00')]]
         self.animations = [[bytes([1, 2, 1, 2]), bytes([5, 5, 5])]]
+        # page 14, the Reactive LED add-on's LEDs with a pin. The board has none, as most do
+        self.reactive_leds: list[list[bytes]] = []
         # page 11: the buttons' actions, and each profile's codes by profile number. A profile without codes of
         # its own has profile 1's, as GP2040-CE copies the base mapping into each profile at boot. The first write
         # gives each listed profile its own copy, so that a change stays in its profile
@@ -378,6 +390,9 @@ class FakeBoard:
         # LED index -> colour, the staged frame, and every frame published
         self.staged: dict[int, tuple[int, ...]] = {}
         self.frames: list[dict[int, tuple[int, ...]]] = []
+        # page 14 ordinal -> level, the reactive LEDs staged, and their levels in every frame published
+        self.staged_levels: dict[int, int] = {}
+        self.level_frames: list[dict[int, int]] = []
 
     def write(self, data: bytes) -> int:
         """Take one report as hidapi writes it (report ID 0 first) and queue the reply."""
@@ -475,11 +490,14 @@ class FakeBoard:
         return self._feature(ok, hl.CMD_SUBSCRIBE, request)
 
     def _lifecycle(self, ok: bytes, request: bytes) -> bytes:
-        """CLEAR unstages every pixel and RELEASE ends the takeover. COMMIT publishes, which write() records."""
+        """CLEAR unstages every pixel and reactive LED, and RELEASE ends the takeover.
+
+        COMMIT publishes, which write() records.
+        """
         if request[0] == hl.CMD_RELEASE:
             self._end_takeover()
         elif request[0] == hl.CMD_CLEAR:
-            self.staged.clear()
+            self._clear_staged()
         return ok.ljust(hl.REPORT_SIZE, b'\x00')
 
     def _fill(self, ok: bytes, request: bytes) -> bytes:
@@ -509,7 +527,7 @@ class FakeBoard:
 
     def _end_takeover(self) -> None:
         """End the takeover, which clears the staged frame as CLEAR does."""
-        self.staged.clear()
+        self._clear_staged()
         self.set_state(0, bytes([self.state[0][0] & ~hl.STATE_LIVE]))
 
     def _change_holder(self) -> None:
@@ -666,7 +684,7 @@ class FakeBoard:
             return self._invalid(ok, 3)
         if addressing in (hl.ADDRESSING_LED_RUN, hl.ADDRESSING_LIGHT_RUN):
             return self._run(ok, request, addressing)
-        if addressing not in hl.ADDRESS_SIZES:
+        if addressing not in hl.ADDRESS_SIZES or addressing not in self.addressing_modes:
             return self._invalid(ok, 3)
         if not 0 < count <= hl.stage_capacity(addressing, pixel_format):
             return self._invalid(ok, 4)
@@ -675,12 +693,18 @@ class FakeBoard:
         applied, mask = 0, 0
         for index in range(count):
             entry = request[5 + index * size:5 + (index + 1) * size]
-            leds = self._leds_of(addressing, entry)
-            if leds:
+            colour = _pixel(entry[address_size:], pixel_format)
+            if addressing in _REACTIVE_ADDRESSING:
+                ordinals = self._reactive_leds_of(addressing, entry)
+                self.staged_levels.update((ordinal, max(colour)) for ordinal in ordinals)
+                reached = bool(ordinals)
+            else:
+                leds = self._leds_of(addressing, entry)
+                self.staged.update((led, colour) for led in leds)
+                reached = bool(leds)
+            if reached:
                 applied += 1
                 mask |= 1 << index
-                colour = _pixel(entry[address_size:], pixel_format)
-                self.staged.update((led, colour) for led in leds)
         return (ok + bytes([applied, count - applied]) + struct.pack('<I', mask)).ljust(hl.REPORT_SIZE, b'\x00')
 
     def _unstage(self, ok: bytes, request: bytes) -> bytes:
@@ -688,16 +712,22 @@ class FakeBoard:
         addressing = request[3] & 0x0F
         if addressing in (hl.ADDRESSING_LED_RUN, hl.ADDRESSING_LIGHT_RUN):
             return self._run(ok, request, addressing)
-        if addressing not in hl.ADDRESS_SIZES:
+        if addressing not in hl.ADDRESS_SIZES or addressing not in self.addressing_modes:
             return self._invalid(ok, 3)
         count, size = request[4], hl.ADDRESS_SIZES[addressing]
         if not 0 < count <= hl.stage_capacity(addressing, None):
             return self._invalid(ok, 4)
-        reached = [self._leds_of(addressing, request[5 + i * size:5 + (i + 1) * size]) for i in range(count)]
-        for leds in reached:
-            for led in leds:
-                self.staged.pop(led, None)
-        return self._outcome(ok, [bool(leds) for leds in reached])
+        entries = [request[5 + i * size:5 + (i + 1) * size] for i in range(count)]
+        if addressing in _REACTIVE_ADDRESSING:
+            reached = [self._reactive_leds_of(addressing, entry) for entry in entries]
+            unstaged: dict[int, Any] = self.staged_levels
+        else:
+            reached = [self._leds_of(addressing, entry) for entry in entries]
+            unstaged = self.staged
+        for members in reached:
+            for member in members:
+                unstaged.pop(member, None)
+        return self._outcome(ok, [bool(members) for members in reached])
 
     def _run(self, ok: bytes, request: bytes, addressing: int) -> bytes:
         """Stage or unstage a run of LEDs or lights, within its capacity and, for LEDs, the addressable LED limit."""
@@ -728,6 +758,11 @@ class FakeBoard:
         return (ok + bytes([sum(applied), len(applied) - sum(applied)]) + struct.pack('<I', mask)).ljust(
             hl.REPORT_SIZE, b'\x00')
 
+    def _clear_staged(self) -> None:
+        """Unstage every pixel and reactive LED, as CLEAR and the end of a takeover do."""
+        self.staged.clear()
+        self.staged_levels.clear()
+
     def _fill_staged(self, request: bytes) -> None:
         """Stage FILL's pixel on every LED below the addressable LED limit."""
         if request[3] >> 4 in hl.PIXEL_SIZES:
@@ -737,6 +772,7 @@ class FakeBoard:
     def _record_frame(self) -> None:
         """Publish the staged frame, as COMMIT and COMMIT_AFTER do."""
         self.frames.append(dict(self.staged))
+        self.level_frames.append(dict(self.staged_levels))
 
     def _page(self, sequence: int, request: bytes) -> bytes:
         """Answer GET_PAGE: a page the board lists, then the expected-token check, as the firmware orders them."""
@@ -746,7 +782,7 @@ class FakeBoard:
                   hl.PAGE_BOOT_HOLDS: self.boot_holds, hl.PAGE_SUMMARY: [self.summary],
                   hl.PAGE_PROFILES: self.profiles, hl.PAGE_CONTROLS: self.controls,
                   hl.PAGE_KEYBOARD_MAPPING: self.keyboard_records(), hl.PAGE_LIGHTS: self.lights,
-                  hl.PAGE_ANIMATIONS: self.animations}
+                  hl.PAGE_ANIMATIONS: self.animations, hl.PAGE_REACTIVE_LEDS: self.reactive_leds}
         if page not in self.pages or (page != hl.PAGE_IDENTITY and page not in tables):
             return bytes([hl.CMD_GET_PAGE | hl.REPLY_FLAG, sequence, hl.STATUS_INVALID, 3]) + bytes(60)
         if self.stale_once_at is not None and start == self.stale_once_at:
@@ -790,6 +826,14 @@ class FakeBoard:
             matches = [record.kind.value == entry[0] for record in records]
         return [led for ordinal, match in enumerate(matches) if match for led in self._light_leds(ordinal)]
 
+    def _reactive_leds_of(self, addressing: int, entry: bytes) -> list[int]:
+        """List the page 14 ordinals a reactive LED or reactive LED action entry reaches."""
+        if addressing == hl.ADDRESSING_REACTIVE_LED:
+            return [entry[0]] if entry[0] < len(self.reactive_leds) else []
+        action = struct.unpack_from('<h', entry)[0]
+        return [ordinal for ordinal, led in enumerate(self.reactive_leds)
+                if struct.unpack_from('<h', led[0], 1)[0] == action]
+
     # -- what another application, the user or the bus does --------------------
 
     def take_over(self, token: int = 0xB2, name: bytes = b'Other', exclusive: bool = False) -> None:
@@ -811,8 +855,9 @@ class FakeBoard:
 
     @property
     def summary(self) -> list[bytes]:
-        """Page 8's record: the Summary group, derived from the pages while none is set, and the counters."""
-        return [self._summary if self._summary is not None else self.derived_summary(), self._counters]
+        """Page 8's record: the Summary, derived from the pages while none is set, the counters and page 14's total."""
+        return [self._summary if self._summary is not None else self.derived_summary(), self._counters,
+                struct.pack('<H', len(self.reactive_leds))]
 
     @summary.setter
     def summary(self, record: Optional[Sequence[bytes]]) -> None:
@@ -839,6 +884,7 @@ class FakeBoard:
         actions = {struct.unpack_from('<h', control[0], 1)[0] for control in self.controls}
         actions |= {struct.unpack_from('<h', light[2], 1)[0] for light in self.lights} - {hl.ACTION_NONE}
         actions |= set(self.keyboard_actions)
+        actions |= {struct.unpack_from('<h', led[0], 1)[0] for led in self.reactive_leds}
         actions |= {action for hold in self.boot_holds for action in struct.unpack_from('<hhh', hold[1], 1)} - {-0x8000}
         actions |= set(_ACTION_NAMES)
         records = [name_record(hl.NAMES_GPIO_ACTION, value, _ACTION_NAMES.get(value, f'ACTION_{value}'))
@@ -899,7 +945,7 @@ class FakeBoard:
         self.opened = False
         self.handles.clear()
         self.outbox.clear()
-        self.staged.clear()
+        self._clear_staged()
         self.subscribed = 0
         self.holder_token, self.holder_name, self.holder_flags = 0, bytes(16), 0
         self.generation = 1
@@ -1327,7 +1373,7 @@ class ModelBoard(FakeBoard):
         elif request[0] == hl.CMD_RELEASE:
             self._end_takeover()
         else:
-            self.staged.clear()
+            self._clear_staged()
         return ok.ljust(hl.REPORT_SIZE, b'\x00')
 
     # -- state -------------------------------------------------------------------
@@ -1350,7 +1396,7 @@ class ModelBoard(FakeBoard):
     def _end_takeover(self) -> None:
         """End the takeover, which clears the staged frame as CLEAR does."""
         self.live = False
-        self.staged.clear()
+        self._clear_staged()
 
     def _reset_control(self) -> None:
         """End the takeover and an unsaved step, and put the CONFIGURE settings back to their defaults."""
@@ -1399,9 +1445,11 @@ class ModelBoard(FakeBoard):
                       struct.pack('<BHB', self.overlay, self.keepalive_ms, self.brightness)]
         # the token follows what the configuration pages report, the change counters apart. A page that
         # changed since it was last hashed steps its counter, each page 8 to 15 in its own slot
-        pages = {hl.PAGE_SUMMARY: self.summary[0], hl.PAGE_PROFILES: self.profiles, hl.PAGE_CONTROLS: self.controls,
-                 hl.PAGE_KEYBOARD_MAPPING: self.keyboard_records(), hl.PAGE_LIGHTS: self.lights,
-                 hl.PAGE_ANIMATIONS: self.animations}
+        summary = self.summary
+        pages = {hl.PAGE_SUMMARY: (summary[0], summary[2]), hl.PAGE_PROFILES: self.profiles,
+                 hl.PAGE_CONTROLS: self.controls, hl.PAGE_KEYBOARD_MAPPING: self.keyboard_records(),
+                 hl.PAGE_LIGHTS: self.lights, hl.PAGE_ANIMATIONS: self.animations,
+                 hl.PAGE_REACTIVE_LEDS: self.reactive_leds}
         hashes = [zlib.crc32(repr(pages.get(page)).encode()) for page in range(hl.PAGE_SUMMARY, hl.PAGE_SUMMARY + 8)]
         changes = bytearray(self.summary[1])
         for index, (was, now) in enumerate(zip(self._hashes, hashes)):

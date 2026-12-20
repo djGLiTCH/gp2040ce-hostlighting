@@ -533,7 +533,7 @@ def generate() -> dict[str, Any]:
                         'model_only': scenario in MODEL_ONLY, 'events_compared': scenario in EVENTS_COMPARED,
                         'idle_compared': scenario in IDLE_COMPARED, 'setup': SETUP.get(scenario),
                         'generation_at_start': gen0, 'takeover_number_at_start': number0, 'steps': d.steps})
-    return {'protocol': '2.1', 'source': 'gp2040ce_hostlighting.testing.ModelBoard',
+    return {'protocol': '1.0', 'source': 'gp2040ce_hostlighting.testing.ModelBoard',
             'reports': 'hex, 64 bytes each, without the leading report ID 0x00 Windows adds', 'vectors': vectors}
 
 

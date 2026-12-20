@@ -20,7 +20,7 @@ from gp2040ce_hostlighting import protocol as hl
 from gp2040ce_hostlighting import records
 from gp2040ce_hostlighting.testing import (FakeBoard, boot_hold_record, control_record, fake_device, hello_reply,
                                            identity_reply, input_mode_record, light_record, name_record, other_event,
-                                           page_reply, state_event, state_record, summary_record)
+                                           page_reply, reactive_led_record, state_event, state_record, summary_record)
 
 
 def test_build_request_frames_flags_and_payload():
@@ -84,11 +84,12 @@ def test_encode_address_widths():
 def test_decode_hello():
     """Test the HELLO reply: magic, version, board ID, queue limit and capability sets."""
     hello = hl.decode_hello(hello_reply())
-    assert hello.magic == b'GPHL' and (hello.major, hello.minor) == (2, 1)
+    assert hello.magic == b'GPHL' and (hello.major, hello.minor) == (1, 0)
     assert hello.board_id == '433030343237362E' and hello.reply_queue_limit == 16
     assert hello.request_flags == {0, 1, 2, 3, 4, 5, 6}     # four flags and the claim generation's three bits
     assert 0x33 in hello.commands and 0x71 in hello.commands and 0x06 not in hello.commands
-    assert hello.pages == {0, 1, 2, 3, 4, 8, 9, 10, 11, 12, 13} and hello.addressing_modes == {0, 1, 4, 5, 6, 7}
+    assert hello.pages == {0, 1, 2, 3, 4, 8, 9, 10, 11, 12, 13, 14}
+    assert hello.addressing_modes == {0, 1, 4, 5, 6, 7, 8, 9}
     assert hello.pixel_formats == {0, 1, 2} and hello.events == {0} and hello.events_enabled == frozenset()
 
 
@@ -430,7 +431,7 @@ def test_request_times_out(hlp_fake_device, hlp_fake_board):
 def test_rejection_carries_status_and_offset(hlp_fake_device):
     """Test that a status other than 0 raises with the offending byte."""
     with pytest.raises(hl.HostLightingRejectedError) as caught:
-        hlp_fake_device.get_page(14)
+        hlp_fake_device.get_page(15)
     assert caught.value.status == hl.STATUS_INVALID and caught.value.offset == 3
     assert 'at request byte 3' in str(caught.value)
 
@@ -502,6 +503,25 @@ def test_stage_entries_chunks_and_commits_once(hlp_fake_device, hlp_fake_board):
     assert stages[1][5:10] == struct.pack('<H', 11) + b'\x0b\x00\x00'
     assert outcomes == [hl.StageOutcome(applied=2, skipped=9, outcome=0b11),
                         hl.StageOutcome(applied=0, skipped=2, outcome=0)]
+
+
+def test_stage_entries_by_action_reaches_the_reactive_leds_too(hlp_model_board):
+    """Test reactive_leds=True: reactive LED action reports first, COMMIT_AFTER on the last only, and UNSTAGE."""
+    hlp_model_board.reactive_leds = [reactive_led_record(5, 1), reactive_led_record(7, 2)]
+    device = fake_device(hlp_model_board)
+    outcomes = device.stage_entries(hl.ADDRESSING_ACTION, [(1, (90, 0, 0)), (3, (0, 5, 0))], commit=True,
+                                    reactive_leds=True)
+    stages = hlp_model_board.sent(hl.CMD_STAGE)
+    assert [(stage[3] & 0x0F, stage[2]) for stage in stages] == [(hl.ADDRESSING_REACTIVE_LED_ACTION, 0),
+                                                                 (hl.ADDRESSING_ACTION, hl.FLAG_COMMIT_AFTER)]
+    assert [outcome.applied for outcome in outcomes] == [1, 1]
+    assert hlp_model_board.frames[-1][0] == (90, 0, 0) and hlp_model_board.level_frames[-1] == {0: 90}
+    device.unstage_entries(hl.ADDRESSING_ACTION, [1], commit=True, reactive_leds=True)
+    assert 0 not in hlp_model_board.frames[-1] and hlp_model_board.level_frames[-1] == {}
+    with pytest.raises(ValueError, match='reactive_leds needs ADDRESSING_ACTION, not addressing 5'):
+        device.stage_entries(hl.ADDRESSING_PIN, [(2, (1, 2, 3))], reactive_leds=True)
+    with pytest.raises(ValueError, match='reactive_leds needs ADDRESSING_ACTION, not addressing 5'):
+        device.unstage_entries(hl.ADDRESSING_PIN, [2], reactive_leds=True)
 
 
 def test_stage_payloads_are_built_without_sending(hlp_fake_device, hlp_fake_board):
@@ -582,7 +602,7 @@ def test_open_device_selects_by_board_id_and_major(monkeypatch):
     """Test that boards are chosen by board ID prefix and that other majors are skipped."""
     boards = {b'a': FakeBoard(), b'b': FakeBoard(), b'c': FakeBoard()}
     boards[b'b'].answer = lambda command, sequence, request: hello_reply(sequence, board_id=bytes(8))
-    boards[b'c'].answer = lambda command, sequence, request: hello_reply(sequence, major=1, board_id=bytes(8))
+    boards[b'c'].answer = lambda command, sequence, request: hello_reply(sequence, major=2, board_id=bytes(8))
     monkeypatch.setattr(hl, 'find_devices', lambda: [{'path': path} for path in boards])
     monkeypatch.setattr(hl, 'HostLightingDevice', lambda path: fake_device(boards[path]))
     assert hl.open_device('4330').handle is boards[b'a']
@@ -594,21 +614,22 @@ def test_open_device_selects_by_board_id_and_major(monkeypatch):
     assert none.value.board_id_prefix == 'FF' and none.value.matched == () and len(none.value.boards) == 2
     assert none.value.interfaces == 3
     monkeypatch.setattr(hl, 'find_devices', lambda: [])
-    monkeypatch.setattr(hl, 'find_other_majors', lambda: [hl.USAGE_PROTOCOL_1])
-    with pytest.raises(hl.HostLightingBoardSelectionError, match='pre-release protocol 1.x') as absent:
+    monkeypatch.setattr(hl, 'find_other_majors', lambda: [2])
+    with pytest.raises(hl.HostLightingBoardSelectionError, match='speak another protocol major') as absent:
         hl.open_device()
-    assert absent.value.boards == () and absent.value.other_majors == (hl.USAGE_PROTOCOL_1,)
+    assert absent.value.boards == () and absent.value.other_majors == (2,)
     assert absent.value.interfaces == 0
 
 
 def test_a_board_below_the_minimum_version_is_refused(monkeypatch, caplog):
     """Test that a board with an older minor version is not opened or listed, and that the error says why."""
+    monkeypatch.setattr(hl, 'PROTOCOL_MINIMUM_MINOR', 1)
     board, older = FakeBoard(), FakeBoard()
-    older.board_id, older.version = bytes(8), (hl.PROTOCOL_MAJOR, hl.PROTOCOL_MINIMUM_MINOR - 1)
+    board.version, older.board_id = (1, 1), bytes(8)
     boards = {b'a': older}
     monkeypatch.setattr(hl, 'find_devices', lambda: [{'path': path} for path in boards])
     monkeypatch.setattr(hl, 'HostLightingDevice', lambda path: fake_device(boards[path]))
-    reason = (r'board 0{16} speaks protocol 2\.0, and this library needs 2\.1 or a later 2\.x version\. '
+    reason = (r'board 0{16} speaks protocol 1\.0, and this library needs 1\.1 or a later 1\.x version\. '
               r"Update the board's firmware$")
     with pytest.raises(hl.HostLightingBoardSelectionError, match='^' + reason) as refused:
         hl.open_device()
@@ -700,7 +721,7 @@ def test_open_device_names_interfaces_that_did_not_answer(monkeypatch):
     monkeypatch.setattr(hl, 'find_devices', lambda: [{'path': b'locked'}, {'path': b'silent'}])
     monkeypatch.setattr(hl, 'HostLightingDevice', open_path)
     with pytest.raises(hl.HostLightingBoardSelectionError,
-                       match=r"^2 Host Lighting interface\(s\) found, but none opened and answered as a protocol 2 "
+                       match=r"^2 Host Lighting interface\(s\) found, but none opened and answered as a protocol 1 "
                              r"board\. On Linux, check the udev rule$") as error:
         hl.open_device('43')
     assert error.value.boards == () and error.value.board_id_prefix == '43' and error.value.interfaces == 2
@@ -1003,8 +1024,8 @@ def test_the_builders_refuse_wrong_arguments_with_value_error():
         hl.unstage_entry_payloads(hl.ADDRESSING_LIGHT_RUN, [0])
     with pytest.raises(ValueError, match='unknown pixel format 7'):
         hl.stage_run_payloads(hl.ADDRESSING_LED_RUN, 0, [(1, 2, 3)], 7)
-    with pytest.raises(ValueError, match='unknown addressing mode 9'):
-        hl.stage_capacity(9, None)
+    with pytest.raises(ValueError, match='unknown addressing mode 10'):
+        hl.stage_capacity(10, None)
     with pytest.raises(ValueError, match='passes index 65535'):
         hl.stage_run_payloads(hl.ADDRESSING_LED_RUN, 0xFFF0, [(1, 2, 3)] * 40)
     with pytest.raises(ValueError, match='passes index 65535'):

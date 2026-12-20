@@ -23,7 +23,7 @@ import traceback
 from importlib import metadata
 from typing import Any, Callable, Optional
 
-from gp2040ce_hostlighting.protocol import HostLightingError, list_boards
+from gp2040ce_hostlighting.protocol import HostLightingError, find_other_majors, list_boards
 from gp2040ce_hostlighting.records import BoardListing
 from gp2040ce_hostlighting.tools import commands, conformance
 
@@ -185,8 +185,9 @@ def _choose_board() -> Optional[BoardListing]:
     except KeyboardInterrupt:
         print("\nNo board chosen. b to choose one.")
         return None
-    if not boards and refused:
-        print("\nNo board with supported firmware found. Update the board's firmware, then r to look again.")
+    if not boards and (refused or find_other_majors()):
+        print("\nNo board with supported firmware found. Update the board's firmware or this app, then r to look "
+              "again.")
         return None
     if not boards:
         print("\nNo board found. Connect a board with the Host Lighting add-on enabled, then r to look again.")

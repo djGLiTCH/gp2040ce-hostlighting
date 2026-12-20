@@ -10,6 +10,7 @@
 import pytest
 
 from gp2040ce_hostlighting import protocol as hl
+from gp2040ce_hostlighting import testing
 from gp2040ce_hostlighting.frames import Frame, FrameResult, publish_frame
 from gp2040ce_hostlighting.testing import fake_device
 
@@ -83,6 +84,53 @@ def test_publish_frame_sends_one_answered_report(hlp_model_board):
     assert [request[2] for request in stages] == [hl.FLAG_NO_REPLY] * 3 + [hl.FLAG_COMMIT_AFTER]
     assert hlp_model_board.frames[-1][0] == (255, 0, 0) and hlp_model_board.frames[-1][39] == (10, 20, 30)
     assert not hlp_model_board.sent(hl.CMD_CLEAR)
+
+
+def test_a_frame_lights_reactive_leds_beside_the_lights(hlp_model_board):
+    """Test reactive LED entries in a frame: each at its colour's brightest channel, and CLEAR unstaging them."""
+    hlp_model_board.reactive_leds = [testing.reactive_led_record(5, 1), testing.reactive_led_record(7, 1)]
+    device = fake_device(hlp_model_board)
+    frame = Frame()
+    frame.entries(hl.ADDRESSING_LIGHT, [(0, (255, 0, 0))])
+    frame.entries(hl.ADDRESSING_REACTIVE_LED_ACTION, [(1, (10, 90, 30))])
+    frame.entries(hl.ADDRESSING_REACTIVE_LED, [(0, (200, 0, 0))])
+    assert publish_frame(device, frame).acknowledged
+    assert hlp_model_board.frames[-1][0] == (255, 0, 0) and hlp_model_board.level_frames[-1] == {0: 200, 1: 90}
+    assert publish_frame(device, Frame()).acknowledged
+    assert hlp_model_board.level_frames[-1] == {}
+
+
+def test_a_frame_stages_an_action_on_its_reactive_leds_too(hlp_model_board):
+    """Test reactive_leds=True: one call stages the action by both addressing modes, and calls join by kind."""
+    frame = Frame()
+    frame.entries(hl.ADDRESSING_ACTION, [(1, (200, 10, 0))], reactive_leds=True)
+    frame.entries(hl.ADDRESSING_ACTION, [(2, (0, 0, 60))], reactive_leds=True)
+    entries = [(1, (200, 10, 0)), (2, (0, 0, 60))]
+    assert frame.payloads() == (hl.stage_entry_payloads(hl.ADDRESSING_ACTION, entries)
+                                + hl.stage_entry_payloads(hl.ADDRESSING_REACTIVE_LED_ACTION, entries))
+    hlp_model_board.reactive_leds = [testing.reactive_led_record(5, 1), testing.reactive_led_record(7, 2)]
+    assert publish_frame(fake_device(hlp_model_board), frame).acknowledged
+    assert hlp_model_board.frames[-1][0] == (200, 10, 0) and hlp_model_board.level_frames[-1] == {0: 200, 1: 60}
+    with pytest.raises(ValueError, match='reactive_leds needs ADDRESSING_ACTION, not addressing 4'):
+        frame.entries(hl.ADDRESSING_LIGHT, [(0, (1, 2, 3))], reactive_leds=True)
+
+
+def test_a_call_joins_the_last_call_of_its_kind():
+    """Test that a reactive LED part between two parts reaching lights keeps them joined, and the reverse."""
+    frame = Frame()
+    frame.run(hl.ADDRESSING_LED_RUN, 0, [(1, 2, 3)] * 2)
+    frame.entries(hl.ADDRESSING_REACTIVE_LED, [(0, (9, 9, 9))])
+    frame.run(hl.ADDRESSING_LED_RUN, 2, [(4, 5, 6)])
+    frame.entries(hl.ADDRESSING_REACTIVE_LED, [(1, (8, 8, 8))])
+    assert frame.payloads() == (hl.stage_run_payloads(hl.ADDRESSING_LED_RUN, 0, [(1, 2, 3), (1, 2, 3), (4, 5, 6)])
+                                + hl.stage_entry_payloads(hl.ADDRESSING_REACTIVE_LED,
+                                                          [(0, (9, 9, 9)), (1, (8, 8, 8))]))
+    # reactive LED parts keep their order among themselves, as an ordinal and an action can reach one LED
+    frame.entries(hl.ADDRESSING_REACTIVE_LED_ACTION, [(1, (7, 7, 7))])
+    frame.entries(hl.ADDRESSING_REACTIVE_LED, [(0, (6, 6, 6))])
+    assert [payload[0] & 0x0F for payload in frame.payloads()] == [hl.ADDRESSING_LED_RUN, hl.ADDRESSING_REACTIVE_LED,
+                                                                   hl.ADDRESSING_REACTIVE_LED_ACTION,
+                                                                   hl.ADDRESSING_REACTIVE_LED]
 
 
 def test_publish_frame_clears_first_or_for_an_empty_frame(hlp_model_board):

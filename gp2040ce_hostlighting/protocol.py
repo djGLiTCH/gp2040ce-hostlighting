@@ -9,7 +9,7 @@
 """Talk to a GP2040-CE board's Host Lighting interface over HID.
 
 The Host Lighting add-on exposes a vendor HID interface (usage page 0xFF47,
-usage 0x0002) carrying the Host Lighting Protocol (HLP): fixed 64-byte
+usage 0x0001) carrying the Host Lighting Protocol (HLP): fixed 64-byte
 reports that stage and commit LED frames and describe the board from its own
 configuration.
 
@@ -32,14 +32,17 @@ the board and lists its capabilities. GET_PAGE reads the pages:
   mode, the web configurator or the UF2 bootloader
 * page 8 (summary): LED extent and limit, render rate, colour format and white
   channel, the USB host peripheral, brightness and speed steps, the display's
-  button layouts and their orientation, grid size, the profile, control, light
-  and animation totals, and a change counter per configuration page
+  button layouts and their orientation, grid size, the profile, control, light,
+  animation and reactive LED totals, and a change counter per configuration
+  page
 * page 9 (profiles), page 10 (controls: every input with an action, lit or
   not, keyed by GPIO pin, Hall-effect trigger or expander pin), page 11 (the
   keyboard mapping: the code the Keyboard input mode and the keyboard interface
   send for each button, and which buttons the keyboard interface sends as
-  keys), page 12 (lights: every light's LEDs, kind, owner and grid cell) and
-  page 13 (the on-board animations and their speeds)
+  keys), page 12 (lights: every light's LEDs, kind, owner and grid cell),
+  page 13 (the on-board animations and their speeds) and page 14 (reactive
+  LEDs: the Reactive LED add-on's single-colour LEDs, each with its pin, action
+  and modes)
 
 Actions, light kinds and colour formats are GP2040-CE's own enum values,
 reported verbatim.
@@ -67,7 +70,8 @@ from gp2040ce_hostlighting.records import (AnimationRecord, BoardListing, BootHo
                                            InputModeCapabilities, InputModeDeviceTypes, InputModeFlags, InputModeRecord,
                                            Instances, KeyboardButton, KeyboardFlags, KeyboardMappingRecord, LedRange,
                                            LightKind, LightRecord, NameRecord, Owner, PageHeader, PageRead, PaletteSlot,
-                                           Position, Profile, ProfileRecord, Requirements, Settings, Speeds,
+                                           Position, Profile, ProfileRecord, ReactiveLedModes, ReactiveLedOutput,
+                                           ReactiveLedRecord, ReactiveLedTotal, Requirements, Settings, Speeds,
                                            StageOutcome, State, StateChanged, StateRecord, Summary, SummaryRecord)
 
 __all__ = [
@@ -86,7 +90,7 @@ __all__ = [
     # pages
     'NAMES_GPIO_ACTION', 'NAMES_LIGHT_TYPE', 'NAMES_AUTH_TYPE', 'NAMES_DEVICE_TYPE', 'NAMES_DPAD_MODE',
     'NAMES_BUTTON_LAYOUT', 'NAMES_BUTTON_LAYOUT_RIGHT', 'NAMES_BUTTON_LAYOUT_ORIENTATION', 'NAMES_NON_PRESSED_EFFECT',
-    'NAMES_PRESSED_EFFECT', 'NAME_ENUMS',
+    'NAMES_PRESSED_EFFECT', 'NAMES_REACTIVE_LED_MODE', 'NAME_ENUMS',
     'INPUT_MODE_CONFIG', 'INPUT_MODE_LIGHTING_NEVER', 'INPUT_MODE_LIGHTING_ALWAYS', 'INPUT_MODE_LIGHTING_SETTING',
     'INPUT_MODE_CATEGORY_PRIMARY', 'INPUT_MODE_CATEGORY_MINI', 'INPUT_MODE_CATEGORY_SONY',
     'INPUT_MODE_CATEGORY_NINTENDO', 'INPUT_MODE_CATEGORY_MICROSOFT', 'INPUT_MODE_USB_HOST_UNUSED',
@@ -94,15 +98,16 @@ __all__ = [
     'BOOT_HOLD_WEB_CONFIGURATOR', 'BOOT_HOLD_UF2_BOOTLOADER', 'BOOT_HOLD_BUTTONS', 'BOOT_HOLD_PINS',
     'PAGE_IDENTITY', 'PAGE_STATE', 'PAGE_INPUT_MODES', 'PAGE_NAMES', 'PAGE_BOOT_HOLDS', 'PAGE_SUMMARY', 'PAGE_PROFILES',
     'PAGE_CONTROLS',
-    'PAGE_KEYBOARD_MAPPING', 'PAGE_LIGHTS', 'PAGE_ANIMATIONS', 'PAGE_RANGES', 'PAGE_GROUPS', 'HEADER_RECORDS',
-    'RECORD_AREA', 'HEADER_TOKEN',
+    'PAGE_KEYBOARD_MAPPING', 'PAGE_LIGHTS', 'PAGE_ANIMATIONS', 'PAGE_REACTIVE_LEDS', 'PAGE_RANGES', 'PAGE_GROUPS',
+    'HEADER_RECORDS', 'RECORD_AREA', 'HEADER_TOKEN',
     'IDENTITY_GROUPS', 'IDENTITY_STRING_MAX', 'STATE_LIVE', 'STATE_UNSAVED', 'STATE_IDLE', 'SUMMARY_WHITE_CHANNEL',
-    'SUMMARY_USB_HOST', 'KEYBOARD_SENDS_KEY',
+    'SUMMARY_USB_HOST', 'KEYBOARD_SENDS_KEY', 'REACTIVE_LED_SHARED',
     'KEY_SOURCES', 'KEY_TRIGGER', 'KEY_EXPANDER', 'KEY_PREFIXES', 'PIN_NONE', 'SLOT_NONE', 'INDEX_NONE',
     'ACTION_NONE', 'ANIMATION_OFF', 'SPEED_UNCHANGED', 'BRIGHTNESS_SAVED',
     # staging
     'ADDRESSING_LED_RUN', 'ADDRESSING_LIGHT_RUN', 'ADDRESSING_LIGHT', 'ADDRESSING_PIN', 'ADDRESSING_ACTION',
-    'ADDRESSING_KIND', 'ADDRESSING_NAMES', 'ADDRESS_SIZES', 'ADDRESS_RANGES', 'PIXEL_RGB', 'PIXEL_RGBW',
+    'ADDRESSING_KIND', 'ADDRESSING_REACTIVE_LED', 'ADDRESSING_REACTIVE_LED_ACTION', 'ADDRESSING_NAMES',
+    'ADDRESS_SIZES', 'ADDRESS_RANGES', 'PIXEL_RGB', 'PIXEL_RGBW',
     'PIXEL_RGB565', 'PIXEL_NAMES', 'PIXEL_SIZES', 'OUTCOME_BITS', 'stage_capacity', 'encode_pixel',
     'encode_address', 'stage_entry_payloads', 'stage_run_payloads', 'unstage_entry_payloads', 'unstage_run_payloads',
     'subtractive_white',
@@ -132,12 +137,12 @@ trace = logging.getLogger('gp2040ce_hostlighting.trace')
 
 # discovery matches the interface by these, never by VID:PID (which varies by input mode)
 USAGE_PAGE = 0xFF47
-USAGE = 0x0002
-USAGE_PROTOCOL_1 = 0x004C       # the usage pre-release protocol 1.x firmware presented on the same usage page
+USAGE = 0x0001
+USAGE_PROTOCOL_1 = 0x004C       # not used here, kept for hosts that import it
 REPORT_SIZE = 64
 MAGIC = b'GPHL'
-PROTOCOL_MAJOR = 2
-PROTOCOL_MINIMUM_MINOR = 1      # a board with an older minor version is refused
+PROTOCOL_MAJOR = 1
+PROTOCOL_MINIMUM_MINOR = 0      # a board with an older minor version is refused
 
 # commands, grouped by function
 CMD_HELLO = 0x01                # session and discovery, 0x01-0x0F
@@ -202,6 +207,7 @@ PAGE_CONTROLS: Final = 10
 PAGE_KEYBOARD_MAPPING: Final = 11
 PAGE_LIGHTS: Final = 12
 PAGE_ANIMATIONS: Final = 13
+PAGE_REACTIVE_LEDS: Final = 14
 PAGE_RANGES = ((0, 7), (8, 15), (16, 23), (24, 31))     # board, configuration, diagnostics, reserved
 
 # every page reply's header. The records area is [12..59] and the state token [60..63]
@@ -216,12 +222,13 @@ PAGE_GROUPS = {
     PAGE_INPUT_MODES: (2, 22, 3, 3, 3),
     PAGE_NAMES: (3, 40),
     PAGE_BOOT_HOLDS: (4, 15),
-    PAGE_SUMMARY: (30, 8),
+    PAGE_SUMMARY: (30, 8, 2),
     PAGE_PROFILES: (18,),
     PAGE_CONTROLS: (4, 4, 6, 4),
     PAGE_KEYBOARD_MAPPING: (3, 1),
     PAGE_LIGHTS: (4, 2, 3, 4, 2, 1),
     PAGE_ANIMATIONS: (4, 3),
+    PAGE_REACTIVE_LEDS: (4, 2),
 }
 IDENTITY_GROUPS = 8
 IDENTITY_STRING_MAX = 48
@@ -237,12 +244,13 @@ NAMES_BUTTON_LAYOUT_RIGHT = 6
 NAMES_BUTTON_LAYOUT_ORIENTATION = 7
 NAMES_NON_PRESSED_EFFECT = 8
 NAMES_PRESSED_EFFECT = 9
+NAMES_REACTIVE_LED_MODE = 10
 NAME_ENUMS = {NAMES_GPIO_ACTION: 'GpioAction', NAMES_LIGHT_TYPE: 'LightType', NAMES_AUTH_TYPE: 'InputModeAuthType',
               NAMES_DEVICE_TYPE: 'InputModeDeviceType', NAMES_DPAD_MODE: 'DpadMode',
               NAMES_BUTTON_LAYOUT: 'ButtonLayout', NAMES_BUTTON_LAYOUT_RIGHT: 'ButtonLayoutRight',
               NAMES_BUTTON_LAYOUT_ORIENTATION: 'ButtonLayoutOrientation',
               NAMES_NON_PRESSED_EFFECT: 'AnimationNonPressedEffects',
-              NAMES_PRESSED_EFFECT: 'AnimationPressedEffects'}
+              NAMES_PRESSED_EFFECT: 'AnimationPressedEffects', NAMES_REACTIVE_LED_MODE: 'ReactiveLEDMode'}
 
 # page 2: the config mode is never listed (REBOOT target 1 enters it); its capabilities' values
 INPUT_MODE_CONFIG = 255
@@ -272,6 +280,7 @@ STATE_IDLE = 0x04
 SUMMARY_WHITE_CHANNEL = 0x01
 SUMMARY_USB_HOST = 0x02
 KEYBOARD_SENDS_KEY = 0x01           # page 11 flags: the keyboard interface sends the code in place of the button
+REACTIVE_LED_SHARED = 0x01          # page 14 flags: an earlier record's LED is on the same PWM output
 
 # page 10 keys: GPIO pin p is key p, Hall-effect trigger n is KEY_TRIGGER + n and PCF8575 pin n is
 # KEY_EXPANDER + n. The rest are reserved
@@ -302,15 +311,22 @@ ADDRESSING_LIGHT = 4
 ADDRESSING_PIN = 5
 ADDRESSING_ACTION = 6
 ADDRESSING_KIND = 7
-ADDRESS_SIZES = {ADDRESSING_LIGHT: 2, ADDRESSING_PIN: 1, ADDRESSING_ACTION: 2, ADDRESSING_KIND: 1}
+ADDRESSING_REACTIVE_LED = 8
+ADDRESSING_REACTIVE_LED_ACTION = 9
+ADDRESS_SIZES = {ADDRESSING_LIGHT: 2, ADDRESSING_PIN: 1, ADDRESSING_ACTION: 2, ADDRESSING_KIND: 1,
+                 ADDRESSING_REACTIVE_LED: 1, ADDRESSING_REACTIVE_LED_ACTION: 2}
 ADDRESS_RANGES = {ADDRESSING_LIGHT: (0, 0xFFFF), ADDRESSING_PIN: (0, 0xFF), ADDRESSING_ACTION: (-32768, 32767),
-                  ADDRESSING_KIND: (0, 0xFF)}
+                  ADDRESSING_KIND: (0, 0xFF), ADDRESSING_REACTIVE_LED: (0, 0xFF),
+                  ADDRESSING_REACTIVE_LED_ACTION: (-32768, 32767)}
+# the entry modes that address by a signed 16-bit action
+_ACTION_ADDRESSING = (ADDRESSING_ACTION, ADDRESSING_REACTIVE_LED_ACTION)
 PIXEL_RGB = 0
 PIXEL_RGBW = 1
 PIXEL_RGB565 = 2
 PIXEL_SIZES = {PIXEL_RGB: 3, PIXEL_RGBW: 4, PIXEL_RGB565: 2}
 ADDRESSING_NAMES = {ADDRESSING_LED_RUN: 'LED run', ADDRESSING_LIGHT_RUN: 'light run', ADDRESSING_LIGHT: 'light',
-                    ADDRESSING_PIN: 'pin', ADDRESSING_ACTION: 'action', ADDRESSING_KIND: 'kind'}
+                    ADDRESSING_PIN: 'pin', ADDRESSING_ACTION: 'action', ADDRESSING_KIND: 'kind',
+                    ADDRESSING_REACTIVE_LED: 'reactive LED', ADDRESSING_REACTIVE_LED_ACTION: 'reactive LED action'}
 PIXEL_NAMES = {PIXEL_RGB: 'RGB', PIXEL_RGBW: 'RGBW', PIXEL_RGB565: 'RGB565'}
 OUTCOME_BITS = 32               # the STAGE and UNSTAGE outcome mask
 
@@ -478,8 +494,9 @@ def _check_colour(colour: tuple[int, ...]) -> None:
 def encode_address(addressing: int, address: int) -> bytes:
     """Encode one entry's address for STAGE or UNSTAGE.
 
-    :param addressing: ADDRESSING_LIGHT, ADDRESSING_PIN, ADDRESSING_ACTION or ADDRESSING_KIND
-    :param address: the light ordinal, pin, action (signed) or kind
+    :param addressing: an addressing mode that takes entries, ADDRESSING_LIGHT or later
+    :param address: the light ordinal, pin, action (signed), kind, reactive LED ordinal or reactive LED action
+        (signed)
     :return: the address bytes
     :raises ValueError: for an addressing mode without entries, or an address outside its range
     """
@@ -487,7 +504,7 @@ def encode_address(addressing: int, address: int) -> bytes:
     low, high = ADDRESS_RANGES[addressing]
     if not low <= address <= high:
         raise ValueError(f"{ADDRESSING_NAMES[addressing]} address {address} is outside {low} to {high}")
-    if addressing == ADDRESSING_ACTION:
+    if addressing in _ACTION_ADDRESSING:
         return struct.pack('<h', address)
     if ADDRESS_SIZES[addressing] == 2:
         return struct.pack('<H', address)
@@ -496,12 +513,12 @@ def encode_address(addressing: int, address: int) -> bytes:
 
 def stage_entry_payloads(addressing: int, entries: Sequence[tuple[int, tuple[int, ...]]],
                          pixel_format: int = PIXEL_RGB) -> list[bytes]:
-    """Build the STAGE payloads for entries addressed by light, pin, action or kind, chunked to the report capacity.
+    """Build the STAGE payloads for addressed entries, chunked to the report capacity.
 
     Nothing is sent. A host with its own transport sends each payload as a STAGE request, with COMMIT_AFTER on the
     last to publish the frame.
 
-    :param addressing: ADDRESSING_LIGHT, ADDRESSING_PIN, ADDRESSING_ACTION or ADDRESSING_KIND
+    :param addressing: an addressing mode that takes entries, ADDRESSING_LIGHT or later
     :param entries: (address, colour) pairs, each colour as for encode_pixel
     :param pixel_format: PIXEL_RGB, PIXEL_RGBW or PIXEL_RGB565
     :return: one payload per report, in order, and none for no entries
@@ -543,10 +560,11 @@ def stage_run_payloads(addressing: int, first: int, colours: Sequence[tuple[int,
 
 
 def unstage_entry_payloads(addressing: int, addresses: Sequence[int]) -> list[bytes]:
-    """Build the UNSTAGE payloads for addresses by light, pin, action or kind, chunked to the report capacity.
+    """Build the UNSTAGE payloads for addresses, chunked to the report capacity.
 
-    :param addressing: ADDRESSING_LIGHT, ADDRESSING_PIN, ADDRESSING_ACTION or ADDRESSING_KIND
-    :param addresses: the light ordinals, pins, actions or kinds to unstage
+    :param addressing: an addressing mode that takes entries, ADDRESSING_LIGHT or later
+    :param addresses: the light ordinals, pins, actions, kinds, reactive LED ordinals or reactive LED actions to
+        unstage
     :return: one payload per report, in order, and none for no addresses
     :raises ValueError: for a run's addressing or an address out of range
     """
@@ -576,7 +594,7 @@ def subtractive_white(colour: tuple[int, ...]) -> tuple[int, int, int, int]:
     """Give the RGBW pixel the specification's subtractive conversion makes of a colour.
 
     W takes min(R, G, B) and each colour channel loses it, so the white part of the colour lands on the white
-    emitter. A W the colour already carries is added, up to 255. The conversion is hlp-spice2x's.
+    emitter. A W the colour already carries is added, up to 255.
 
     :param colour: (red, green, blue) or (red, green, blue, white)
     :return: (red, green, blue, white)
@@ -746,6 +764,10 @@ def _changes(data: bytes) -> Changes:
     return Changes(counters=tuple(data[:8]))
 
 
+def _reactive_led_total(data: bytes) -> ReactiveLedTotal:
+    return ReactiveLedTotal(total=_u16(data, 0))
+
+
 def _profile(data: bytes) -> Profile:
     return Profile(number=data[0], enabled=bool(data[1] & 0x01), label=_string(data[2:18]))
 
@@ -830,6 +852,14 @@ def _speeds(data: bytes) -> Speeds:
     return Speeds(idle=data[0], pressed=data[1], case=data[2])
 
 
+def _reactive_led_output(data: bytes) -> ReactiveLedOutput:
+    return ReactiveLedOutput(pin=data[0], action=_s16(data, 1), shared=bool(data[3] & REACTIVE_LED_SHARED))
+
+
+def _reactive_led_modes(data: bytes) -> ReactiveLedModes:
+    return ReactiveLedModes(down=data[0], up=data[1])
+
+
 # each table page's record type, and the attribute and decoder of each field group in mask bit order
 _PAGE_RECORDS: dict[int, tuple[type, tuple[tuple[str, Callable[[bytes], Any]], ...]]] = {
     PAGE_STATE: (StateRecord, (('state', _state), ('holder', decode_holder), ('settings', _settings))),
@@ -839,7 +869,8 @@ _PAGE_RECORDS: dict[int, tuple[type, tuple[tuple[str, Callable[[bytes], Any]], .
                                          ('device_types', _input_mode_device_types))),
     PAGE_NAMES: (NameRecord, (('entry', _enum_value), ('name', _enum_name))),
     PAGE_BOOT_HOLDS: (BootHoldRecord, (('target', _boot_target), ('hold', _boot_hold))),
-    PAGE_SUMMARY: (SummaryRecord, (('summary', _summary), ('changes', _changes))),
+    PAGE_SUMMARY: (SummaryRecord, (('summary', _summary), ('changes', _changes),
+                                   ('reactive_leds', _reactive_led_total))),
     PAGE_PROFILES: (ProfileRecord, (('profile', _profile),)),
     PAGE_CONTROLS: (ControlRecord, (('input', _control_input), ('instances', _control_instances),
                                     ('position', _position), ('lights', _control_lights))),
@@ -847,6 +878,7 @@ _PAGE_RECORDS: dict[int, tuple[type, tuple[tuple[str, Callable[[bytes], Any]], .
     PAGE_LIGHTS: (LightRecord, (('leds', _led_range), ('kind', _light_kind), ('owner', _owner),
                                 ('owner_instances', _instances), ('grid', _grid_cell), ('palette', _palette_slot))),
     PAGE_ANIMATIONS: (AnimationRecord, (('effects', _effects), ('speeds', _speeds))),
+    PAGE_REACTIVE_LEDS: (ReactiveLedRecord, (('output', _reactive_led_output), ('modes', _reactive_led_modes))),
 }
 
 
@@ -857,7 +889,7 @@ def decode_records(reply: bytes) -> tuple[Any, ...]:
     reply's start plus its index in the reply). Reading a group the reply did not echo raises
     HostLightingGroupNotReadError.
 
-    :param reply: the reply report of a table page (1-4, 8-13)
+    :param reply: the reply report of a table page (1-4, 8-14)
     :return: the records
     :raises HostLightingError: for a page that is not a table, a stride narrower than the groups it echoes, or
         more records than the reply holds
@@ -1046,8 +1078,8 @@ class HostLightingBoardSelectionError(HostLightingError):
     """open_device() found no board to open: none at all, none matching the board ID prefix, or several.
 
     A host can word its own message from what was found. `matched` is empty, or holds the boards the prefix left
-    to choose between. `interfaces` counts the protocol 2 interfaces found, answering or not, so 0 means none was
-    found and a count with no `boards` means none answered as a board this library works with.
+    to choose between. `interfaces` counts the interfaces of the library's protocol major, answering or not.
+    When it is 0, none was found. A count with no `boards` means none answered as a board this library works with.
     """
 
     def __init__(self, message: str, board_id_prefix: str, boards: tuple[BoardListing, ...],
@@ -1059,7 +1091,7 @@ class HostLightingBoardSelectionError(HostLightingError):
         :param boards: a BoardListing for each board found that this library works with
         :param matched: the boards among them the prefix matches
         :param other_majors: the usage of each interface that speaks another protocol major
-        :param interfaces: how many protocol 2 interfaces were found, answering or not
+        :param interfaces: how many interfaces of the library's protocol major were found, answering or not
         """
         self.board_id_prefix = board_id_prefix
         self.boards = boards
@@ -1528,6 +1560,10 @@ class HostLightingDevice:
                    attempts: int = 5) -> PageRead[AnimationRecord]: ...
 
     @overload
+    def read_table(self, page: Literal[14], mask: int = 0, token: int = 0,
+                   attempts: int = 5) -> PageRead[ReactiveLedRecord]: ...
+
+    @overload
     def read_table(self, page: int, mask: int = 0, token: int = 0, attempts: int = 5) -> PageRead[Any]: ...
 
     def read_table(self, page: int, mask: int = 0, token: int = 0, attempts: int = 5) -> PageRead[Any]:
@@ -1730,20 +1766,28 @@ class HostLightingDevice:
             self._keep(report)
 
     def stage_entries(self, addressing: int, entries: Sequence[tuple[int, tuple[int, ...]]],
-                      pixel_format: int = PIXEL_RGB,
-                      commit: bool = False) -> list[StageOutcome]:
-        """Stage entries addressed by light, pin, action or kind, chunked to the report capacity.
+                      pixel_format: int = PIXEL_RGB, commit: bool = False,
+                      reactive_leds: bool = False) -> list[StageOutcome]:
+        """Stage addressed entries, chunked to the report capacity.
 
         Each report is answered, for its outcome mask.
 
-        :param addressing: ADDRESSING_LIGHT, ADDRESSING_PIN, ADDRESSING_ACTION or ADDRESSING_KIND
+        :param addressing: an addressing mode that takes entries, ADDRESSING_LIGHT or later
         :param entries: (address, colour) pairs, each colour as for encode_pixel
         :param pixel_format: PIXEL_RGB, PIXEL_RGBW or PIXEL_RGB565
         :param commit: publish the staged frame with the last report (COMMIT_AFTER), or with COMMIT when there
             are no entries
-        :return: a StageOutcome per report sent
+        :param reactive_leds: with ADDRESSING_ACTION, stage each entry by ADDRESSING_REACTIVE_LED_ACTION too, so
+            the reactive LEDs of each action show its colour. The board must list that addressing mode
+        :return: a StageOutcome per report sent, the reactive LED reports first
+        :raises ValueError: for reactive_leds with another addressing, or as for stage_entry_payloads
         """
-        return self._entries(CMD_STAGE, stage_entry_payloads(addressing, entries, pixel_format), commit)
+        payloads = stage_entry_payloads(addressing, entries, pixel_format)
+        if reactive_leds:
+            if addressing != ADDRESSING_ACTION:
+                raise ValueError(f"reactive_leds needs ADDRESSING_ACTION, not addressing {addressing}")
+            payloads = stage_entry_payloads(ADDRESSING_REACTIVE_LED_ACTION, entries, pixel_format) + payloads
+        return self._entries(CMD_STAGE, payloads, commit)
 
     def stage_run(self, addressing: int, first: int, colours: Sequence[tuple[int, ...]],
                   pixel_format: int = PIXEL_RGB,
@@ -1763,19 +1807,28 @@ class HostLightingDevice:
         """
         return self._run(CMD_STAGE, stage_run_payloads(addressing, first, colours, pixel_format), commit)
 
-    def unstage_entries(self, addressing: int, addresses: Sequence[int],
-                        commit: bool = False) -> list[StageOutcome]:
-        """Unstage the lights addressed by light, pin, action or kind, chunked to the report capacity.
+    def unstage_entries(self, addressing: int, addresses: Sequence[int], commit: bool = False,
+                        reactive_leds: bool = False) -> list[StageOutcome]:
+        """Unstage the addresses given, chunked to the report capacity.
 
-        Each LED reached becomes as after CLEAR, unstaged and off. Each report is answered, for its outcome mask.
+        Each LED reached becomes as after CLEAR, unstaged and off, and each reactive LED shows its modes again.
+        Each report is answered, for its outcome mask.
 
-        :param addressing: ADDRESSING_LIGHT, ADDRESSING_PIN, ADDRESSING_ACTION or ADDRESSING_KIND
-        :param addresses: the light ordinals, pins, actions or kinds
+        :param addressing: an addressing mode that takes entries, ADDRESSING_LIGHT or later
+        :param addresses: the light ordinals, pins, actions, kinds, reactive LED ordinals or reactive LED actions
         :param commit: publish the staged frame with the last report (COMMIT_AFTER), or with COMMIT when there
             are no addresses
-        :return: a StageOutcome per report sent
+        :param reactive_leds: with ADDRESSING_ACTION, unstage each action by ADDRESSING_REACTIVE_LED_ACTION too,
+            as for stage_entries
+        :return: a StageOutcome per report sent, the reactive LED reports first
+        :raises ValueError: for reactive_leds with another addressing, or as for unstage_entry_payloads
         """
-        return self._entries(CMD_UNSTAGE, unstage_entry_payloads(addressing, addresses), commit)
+        payloads = unstage_entry_payloads(addressing, addresses)
+        if reactive_leds:
+            if addressing != ADDRESSING_ACTION:
+                raise ValueError(f"reactive_leds needs ADDRESSING_ACTION, not addressing {addressing}")
+            payloads = unstage_entry_payloads(ADDRESSING_REACTIVE_LED_ACTION, addresses) + payloads
+        return self._entries(CMD_UNSTAGE, payloads, commit)
 
     def unstage_run(self, addressing: int, first: int, count: int, commit: bool = False) -> StageOutcome:
         """Unstage consecutive LEDs or lights from a first index. Every report but the last goes with NO_REPLY.
@@ -1982,7 +2035,7 @@ def _import_hid() -> Any:
 
 
 def find_devices() -> list[dict[str, Any]]:
-    """Enumerate the Host Lighting interfaces of protocol 2 on the system.
+    """Enumerate the Host Lighting interfaces of the library's protocol major on the system.
 
     :return: list of hidapi enumeration dicts for matching interfaces
     """
@@ -1994,8 +2047,7 @@ def find_devices() -> list[dict[str, Any]]:
 def find_other_majors() -> list[int]:
     """Find the Host Lighting interfaces that speak another protocol major, without opening them.
 
-    The usage is the protocol major, so the usage page alone finds them. Pre-release protocol 1.x firmware
-    presents USAGE_PROTOCOL_1.
+    The usage is the protocol major, so the usage page alone finds them.
 
     :return: the usage each such interface presents
     """
@@ -2005,19 +2057,18 @@ def find_other_majors() -> list[int]:
 
 
 def _none_answered(count: int) -> str:
-    """Say that interfaces were found, but none opened and answered HELLO as a protocol 2 board."""
+    """Say that interfaces were found, but none opened and answered HELLO as a board of the library's major."""
     return (f"{count} Host Lighting interface(s) found, but none opened and answered as a protocol "
             f"{PROTOCOL_MAJOR} board. On Linux, check the udev rule")
 
 
 def _no_interface(usages: tuple[int, ...]) -> str:
-    """Say that no protocol 2 interface was found, naming the boards of another major there are."""
-    note = ''
+    """Say that no interface of the library's major was found, naming the boards of another major there are."""
+    advice = 'Connect a board with the add-on enabled'
     if usages:
-        note = (f" {len(usages)} interface(s) speak another protocol major" +
-                (", among them pre-release protocol 1.x firmware" if USAGE_PROTOCOL_1 in usages else '') + '.')
-    return (f"no Host Lighting interface of protocol {PROTOCOL_MAJOR} found.{note} Connect a board with the add-on "
-            "enabled")
+        advice = (f"{len(usages)} interface(s) speak another protocol major. Update the board's firmware or this "
+                  "library")
+    return f"no Host Lighting interface of protocol {PROTOCOL_MAJOR} found. {advice}"
 
 
 def _version_error(hello: Hello) -> Optional[str]:

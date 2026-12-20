@@ -224,7 +224,7 @@ def test_capabilities_are_named_and_required():
     hl.require_capabilities(hello, hl.Requirements(events=frozenset({hl.EVENT_STATE_CHANGED})))
     with pytest.raises(hl.HostLightingIncompatibleError, match=r'does not offer command 0x06, request flag bit 7'):
         hl.require_capabilities(hello, needs)
-    with pytest.raises(hl.HostLightingIncompatibleError, match=r'speaks protocol 3\.1'):
+    with pytest.raises(hl.HostLightingIncompatibleError, match=r'speaks protocol 3\.0'):
         hl.require_capabilities(hl.decode_hello(hello_reply(major=3)), hl.Requirements())
     both = hl.Requirements(pages=frozenset({1})).union(hl.Requirements(pages=frozenset({8}), events=frozenset({0})))
     assert (both.pages, both.events) == ({1, 8}, {0})
@@ -238,13 +238,13 @@ def test_capabilities_are_named_and_required():
 
 def test_other_majors_and_the_no_interface_message(monkeypatch):
     """Test find_other_majors() and the error open_device() gives when only other majors are connected."""
-    attach(monkeypatch, other_majors=(hl.USAGE_PROTOCOL_1, 3))
-    assert hl.find_other_majors() == [hl.USAGE_PROTOCOL_1, 3] and hl.find_devices() == []
-    with pytest.raises(hl.HostLightingError, match='2 interface.s. speak another protocol major, among them '
-                                                   'pre-release protocol 1.x firmware'):
+    attach(monkeypatch, other_majors=(2, 3))
+    assert hl.find_other_majors() == [2, 3] and hl.find_devices() == []
+    with pytest.raises(hl.HostLightingError, match=r'of protocol 1 found\. 2 interface.s. speak another protocol '
+                                                   r"major\. Update the board's firmware or this library$"):
         hl.open_device()
     attach(monkeypatch)
-    with pytest.raises(hl.HostLightingError, match=r'of protocol 2 found\. Connect'):
+    with pytest.raises(hl.HostLightingError, match=r'of protocol 1 found\. Connect'):
         hl.open_device()
 
 
@@ -254,13 +254,13 @@ def test_several_boards_are_listed_by_label(monkeypatch):
     second.board_id = bytes.fromhex('4330313435393032')
     second.identity[0] = 'Haute42 COSMOX'
     older.board_id = bytes(8)
-    older.answer = lambda command, sequence, request: hello_reply(sequence, major=1, board_id=bytes(8))
+    older.answer = lambda command, sequence, request: hello_reply(sequence, major=2, board_id=bytes(8))
     attach(monkeypatch, first, second, older)
     assert hl.list_boards() == [
         hl.BoardListing(board_id='433030343237362E', board_label='Haute42 COSMOX M Ultra',
-                        firmware_version='v0.7.12-88-ga83f820', major=2, minor=1),
+                        firmware_version='v0.7.12-88-ga83f820', major=1, minor=0),
         hl.BoardListing(board_id='4330313435393032', board_label='Haute42 COSMOX',
-                        firmware_version='v0.7.12-88-ga83f820', major=2, minor=1)]
+                        firmware_version='v0.7.12-88-ga83f820', major=1, minor=0)]
     with pytest.raises(hl.HostLightingError, match=r'433030343237362E \(Haute42 COSMOX M Ultra\), 4330313435393032 '
                                                    r'\(Haute42 COSMOX\)\. Choose one by a board ID prefix'):
         hl.open_device('43')

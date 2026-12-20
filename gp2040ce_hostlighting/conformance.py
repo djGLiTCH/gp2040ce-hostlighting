@@ -31,7 +31,8 @@ from typing import Any, Callable, Generator, Iterator, Optional, Union
 
 from gp2040ce_hostlighting.claim import ClaimState, LightsClaim
 from gp2040ce_hostlighting.protocol import (ACTION_NONE, ADDRESSING_ACTION, ADDRESSING_KIND, ADDRESSING_LED_RUN,
-                                            ADDRESSING_LIGHT, ADDRESSING_LIGHT_RUN, ADDRESSING_PIN, ANIMATION_OFF,
+                                            ADDRESSING_LIGHT, ADDRESSING_LIGHT_RUN, ADDRESSING_PIN,
+                                            ADDRESSING_REACTIVE_LED, ADDRESSING_REACTIVE_LED_ACTION, ANIMATION_OFF,
                                             BOOT_HOLD_BUTTONS, BOOT_HOLD_INPUT_MODE, BOOT_HOLD_PINS,
                                             BOOT_HOLD_UF2_BOOTLOADER, BOOT_HOLD_WEB_CONFIGURATOR, BRIGHTNESS_SAVED,
                                             CLAIM_EXCLUSIVE, CLAIM_GIVE_UP, CLAIM_TAKE, CLAIM_TAKE_OVER, CMD_CLAIM,
@@ -48,11 +49,12 @@ from gp2040ce_hostlighting.protocol import (ACTION_NONE, ADDRESSING_ACTION, ADDR
                                             NAMES_AUTH_TYPE, NAMES_BUTTON_LAYOUT, NAMES_BUTTON_LAYOUT_ORIENTATION,
                                             NAMES_BUTTON_LAYOUT_RIGHT, NAMES_DEVICE_TYPE, NAMES_DPAD_MODE,
                                             NAMES_GPIO_ACTION, NAMES_LIGHT_TYPE, NAMES_NON_PRESSED_EFFECT,
-                                            NAMES_PRESSED_EFFECT, PAGE_ANIMATIONS, PAGE_BOOT_HOLDS, PAGE_CONTROLS,
-                                            PAGE_GROUPS, PAGE_IDENTITY, PAGE_INPUT_MODES, PAGE_KEYBOARD_MAPPING,
-                                            PAGE_LIGHTS, PAGE_NAMES, PAGE_PROFILES, PAGE_RANGES, PAGE_STATE,
-                                            PAGE_SUMMARY, PIN_NONE, PIXEL_RGB, PIXEL_RGB565, PIXEL_RGBW, PIXEL_SIZES,
-                                            PROTOCOL_MAJOR, RECORD_AREA, REPLY_FLAG, STATE_IDLE, STATE_LIVE,
+                                            NAMES_PRESSED_EFFECT, NAMES_REACTIVE_LED_MODE, PAGE_ANIMATIONS,
+                                            PAGE_BOOT_HOLDS, PAGE_CONTROLS, PAGE_GROUPS, PAGE_IDENTITY,
+                                            PAGE_INPUT_MODES, PAGE_KEYBOARD_MAPPING, PAGE_LIGHTS, PAGE_NAMES,
+                                            PAGE_PROFILES, PAGE_RANGES, PAGE_REACTIVE_LEDS, PAGE_STATE, PAGE_SUMMARY,
+                                            PIN_NONE, PIXEL_RGB, PIXEL_RGB565, PIXEL_RGBW, PIXEL_SIZES, PROTOCOL_MAJOR,
+                                            REACTIVE_LED_SHARED, RECORD_AREA, REPLY_FLAG, STATE_IDLE, STATE_LIVE,
                                             STATE_UNSAVED, STATUS_CLAIMED, STATUS_INVALID, STATUS_OK, STATUS_STALE,
                                             STATUS_UNSUPPORTED, SUMMARY_USB_HOST, SUMMARY_WHITE_CHANNEL,
                                             TAKEOVER_OVERLAY, HostLightingClaimedError, HostLightingDevice,
@@ -62,7 +64,8 @@ from gp2040ce_hostlighting.protocol import (ACTION_NONE, ADDRESSING_ACTION, ADDR
                                             is_event, key_name, stage_capacity)
 from gp2040ce_hostlighting.records import (AnimationRecord, BootHoldRecord, ControlInstances, ControlLights,
                                            ControlRecord, Hello, Holder, InputModeRecord, Instances,
-                                           KeyboardMappingRecord, LightRecord, Position, Settings, StateRecord, Summary)
+                                           KeyboardMappingRecord, LightRecord, Position, ReactiveLedRecord, Settings,
+                                           StateRecord, Summary)
 
 __all__ = ['CheckResult', 'Checks', 'run_checks', 'measure_round_trips', 'measure_paced_frames',
            'measure_unthrottled_frames']
@@ -72,7 +75,8 @@ logger = logging.getLogger(__name__)
 # the pages and records the checks read once, by name or page number
 _Tables = dict[Union[str, int], Any]
 
-# what a board implements, from the protocol reference. Newer firmware lists more
+# what a board implements, from the protocol reference of this version. Newer firmware lists more
+_VERSION = '1.0'
 _REQUEST_FLAGS = ({flag.bit_length() - 1 for flag in (FLAG_COMMIT_AFTER, FLAG_NO_REPLY, FLAG_KEEPALIVE, FLAG_HOLDER)}
                   | {bit for bit in range(8) if FLAG_GENERATION >> bit & 1})
 _COMMANDS = {CMD_HELLO, CMD_GET_PAGE, CMD_CLAIM, CMD_CONFIGURE, CMD_SUBSCRIBE, CMD_STAGE, CMD_UNSTAGE, CMD_FILL,
@@ -81,8 +85,9 @@ _COMMANDS = {CMD_HELLO, CMD_GET_PAGE, CMD_CLAIM, CMD_CONFIGURE, CMD_SUBSCRIBE, C
 # listed only while the board's settings allow it. Its checks run when it is listed
 _OPTIONAL_COMMANDS = {CMD_SET_KEYBOARD_MAPPING}
 _PAGES = {PAGE_IDENTITY} | set(PAGE_GROUPS)
+_REACTIVE_ADDRESSING = {ADDRESSING_REACTIVE_LED, ADDRESSING_REACTIVE_LED_ACTION}
 _ADDRESSING = {ADDRESSING_LED_RUN, ADDRESSING_LIGHT_RUN, ADDRESSING_LIGHT, ADDRESSING_PIN, ADDRESSING_ACTION,
-               ADDRESSING_KIND}
+               ADDRESSING_KIND} | _REACTIVE_ADDRESSING
 _PIXEL_FORMATS = set(PIXEL_SIZES)
 _EVENTS = {EVENT_STATE_CHANGED}
 _KEEPALIVE_MS = 300              # the timeout the timing checks run with
@@ -308,6 +313,18 @@ def _answered(device: HostLightingDevice, command: int, sequence: int, timeout: 
 
 # -- the conformance checks --------------------------------------------------------
 
+def _page_groups(hello: Hello) -> dict[int, tuple[int, ...]]:
+    """Give the field group widths of each table page the board has, by page number.
+
+    A board without page 14 has neither it nor the Summary's Reactive LEDs group.
+    """
+    if PAGE_REACTIVE_LEDS in hello.pages:
+        return dict(PAGE_GROUPS)
+    groups = {page: widths for page, widths in PAGE_GROUPS.items() if page != PAGE_REACTIVE_LEDS}
+    groups[PAGE_SUMMARY] = groups[PAGE_SUMMARY][:2]
+    return groups
+
+
 def _check_hello(device: HostLightingDevice, checks: _Checker) -> Generator[CheckResult, None, Hello]:
     """Check HELLO and return it.
 
@@ -322,10 +339,11 @@ def _check_hello(device: HostLightingDevice, checks: _Checker) -> Generator[Chec
                               ('pages', 'pages', _PAGES), ('addressing_modes', 'addressing modes', _ADDRESSING),
                               ('pixel_formats', 'pixel formats', _PIXEL_FORMATS), ('events', 'events', _EVENTS)):
         listed = getattr(hello, key)
-        yield checks.check(listed >= wanted, f"{name} bitmap lists all of 2.1's", f"missing {sorted(wanted - listed)}")
+        yield checks.check(listed >= wanted, f"{name} bitmap lists all of {_VERSION}'s",
+                           f"missing {sorted(wanted - listed)}")
         beyond = listed - wanted - (_OPTIONAL_COMMANDS if key == 'commands' else set())
         if beyond:
-            yield checks.note(f"{name} beyond 2.1: {sorted(beyond)}")
+            yield checks.note(f"{name} beyond {_VERSION}: {sorted(beyond)}")
     if not _lists_keyboard_mapping(hello):
         yield checks.note(f"command 0x{CMD_SET_KEYBOARD_MAPPING:02X} (SET_KEYBOARD_MAPPING) not listed: the board's "
                           "settings do not allow keyboard mapping changes, so its checks are skipped")
@@ -381,7 +399,7 @@ def _check_pages(device: HostLightingDevice, checks: _Checker, hello: Hello) -> 
     yield checks.check(token != 0, 'state token non-zero')
     # get_page refuses a stride the layout cannot have, which fails that page's check and the pages after it are
     # still checked. A later read of that page ends the run
-    for page, widths in PAGE_GROUPS.items():
+    for page, widths in _page_groups(hello).items():
         if len(widths) > 1:
             masks = list(range(1, 1 << len(widths))) + [0]
             try:
@@ -441,7 +459,8 @@ def _check_pages(device: HostLightingDevice, checks: _Checker, hello: Hello) -> 
     return token
 
 
-def _check_tables(device: HostLightingDevice, checks: _Checker, token: int) -> Generator[CheckResult, None, _Tables]:
+def _check_tables(device: HostLightingDevice, checks: _Checker, token: int,
+                  hello: Hello) -> Generator[CheckResult, None, _Tables]:
     state = _state(device)
     modes = device.read_table(PAGE_INPUT_MODES).records
     names = {mode.mode.value: mode.name for mode in modes}
@@ -454,7 +473,8 @@ def _check_tables(device: HostLightingDevice, checks: _Checker, token: int) -> G
     yield checks.check(INPUT_MODE_CONFIG not in names, 'config mode not listed')
     yield checks.check(any(mode.mode.value == shown.input_mode and mode.mode.lighting for mode in modes),
                        'current input mode carries the lighting interface (page 2 flag bit 0)')
-    summary = device.read_record(PAGE_SUMMARY).records[0].summary
+    summary_record = device.read_record(PAGE_SUMMARY).records[0]
+    summary = summary_record.summary
     yield checks.note(', '.join(f"{item.name} {getattr(summary, item.name)}" for item in fields(summary)))
     yield from _check_input_modes(checks, modes, summary)
     holds = yield from _check_boot_holds(device, checks, modes)
@@ -480,6 +500,9 @@ def _check_tables(device: HostLightingDevice, checks: _Checker, token: int) -> G
     yield checks.check((summary.grid_width, summary.grid_height) == grid, 'grid size = highest light X, Y + 1')
     yield from _check_controls(checks, controls, lights, _unlit_positions(device))
     yield from _check_lights(checks, controls, lights)
+    reactive = None
+    if PAGE_REACTIVE_LEDS in hello.pages:
+        reactive = yield from _check_reactive_leds(device, checks, summary_record.reactive_leds.total)
     actions = [record.button.action for record in tables[PAGE_KEYBOARD_MAPPING]]
     yield checks.check(len(set(actions)) == len(actions), f"page {PAGE_KEYBOARD_MAPPING} lists each action once",
                        f"{sorted(action for action in set(actions) if actions.count(action) > 1)}")
@@ -487,15 +510,38 @@ def _check_tables(device: HostLightingDevice, checks: _Checker, token: int) -> G
                if record.has('flags') and record.flags.sends_key and not record.button.code]
     yield checks.check(not uncoded, f"page {PAGE_KEYBOARD_MAPPING} flags a key only for a button with a code",
                        f"records {uncoded}")
-    yield from _check_names(device, checks, controls, lights, tables[PAGE_KEYBOARD_MAPPING], holds,
+    yield from _check_names(device, checks, controls, lights, tables[PAGE_KEYBOARD_MAPPING], holds, reactive,
                             _carried_values(state, modes, summary, tables[PAGE_ANIMATIONS]), state.state.dpad_mode)
     yield from _check_ranges(checks, state, summary, tables)
-    yield from _check_flags(device, checks)
+    yield from _check_flags(device, checks, hello)
     yield checks.check(decode_page_header(device.get_page(PAGE_CONTROLS)).token == token,
                        'token unchanged across reads')
-    result: _Tables = {'summary': summary, 'modes': modes, 'state': state}
+    result: _Tables = {'summary': summary, 'modes': modes, 'state': state, PAGE_REACTIVE_LEDS: reactive}
     result.update(tables)
     return result
+
+
+def _check_reactive_leds(device: HostLightingDevice, checks: _Checker,
+                         total: int) -> Generator[CheckResult, None, tuple[ReactiveLedRecord, ...]]:
+    """Check page 14's records against the Summary's Reactive LEDs group, and their shared flags.
+
+    A later LED on the pin of an earlier one shares its PWM output. Pins on one output are not checked, since
+    the mapping is the chip's.
+
+    :param total: the Summary's reactive LED total
+    :return: the records, for the page 3 check of their actions and modes
+    """
+    leds = device.read_table(PAGE_REACTIVE_LEDS).records
+    yield checks.note(f"reactive LEDs: {len(leds)}")
+    yield checks.check(len(leds) == total, f"page {PAGE_REACTIVE_LEDS} total = Summary reactive LEDs",
+                       f"{len(leds)} vs {total}")
+    yield checks.check(all(led.output.pin != PIN_NONE for led in leds), f"page {PAGE_REACTIVE_LEDS}: each LED's pin")
+    unshared = [led.ordinal for led in leds if not led.output.shared
+                and any(earlier.output.pin == led.output.pin for earlier in leds[:led.ordinal])]
+    yield checks.check(not (leds and leds[0].output.shared) and not unshared,
+                       f"page {PAGE_REACTIVE_LEDS}: shared never on the first LED, always on a later LED on its pin",
+                       f"records {unshared}")
+    return leds
 
 
 def _check_input_modes(checks: _Checker, modes: tuple[InputModeRecord, ...], summary: Summary) -> Iterator[CheckResult]:
@@ -638,7 +684,7 @@ def _check_controls(checks: _Checker, controls: tuple[ControlRecord, ...], light
     yield checks.check(PIN_NONE not in keys, 'no control key is 0xFF (none)')
     later = [key_name(key) for key in keys if decode_key(key)[0] == 'unknown' and key != PIN_NONE]
     if later:
-        yield checks.note(f"keys beyond 2.1: {', '.join(later)}")
+        yield checks.note(f"keys beyond {_VERSION}: {', '.join(later)}")
     lit_elsewhere = [control for control in controls
                      if control.input.lit and control.input.source not in ('gpio', 'hall_effect')]
     yield checks.check(not lit_elsewhere, 'only GPIO and Hall-effect controls are lit')
@@ -714,12 +760,15 @@ _FLAGS = (('Holder claim flags', PAGE_STATE, 0b010, 20, CLAIM_EXCLUSIVE),
           ('page 10 flags', PAGE_CONTROLS, 0b0001, 3, 0b11),
           (f"page {PAGE_KEYBOARD_MAPPING} flags", PAGE_KEYBOARD_MAPPING, 0b10, 0, KEYBOARD_SENDS_KEY),
           (f"page {PAGE_LIGHTS} flags", PAGE_LIGHTS, 0b000010, 1, 0b1),
-          (f"page {PAGE_ANIMATIONS} flags", PAGE_ANIMATIONS, 0b01, 0, 0b1))
+          (f"page {PAGE_ANIMATIONS} flags", PAGE_ANIMATIONS, 0b01, 0, 0b1),
+          (f"page {PAGE_REACTIVE_LEDS} flags", PAGE_REACTIVE_LEDS, 0b01, 3, REACTIVE_LED_SHARED))
 
 
-def _check_flags(device: HostLightingDevice, checks: _Checker) -> Iterator[CheckResult]:
-    """Check that each flags byte sets only the bits the specification defines."""
+def _check_flags(device: HostLightingDevice, checks: _Checker, hello: Hello) -> Iterator[CheckResult]:
+    """Check that each flags byte of a page the board lists sets only the bits the specification defines."""
     for what, page, mask, offset, defined in _FLAGS:
+        if page not in hello.pages:
+            continue
         extra = sorted({value for value in _record_bytes(device, page, mask, offset) if value & ~defined})
         yield checks.check(not extra, f"{what}: defined bits alone", ', '.join(f"0x{value:02X}" for value in extra))
 
@@ -1183,6 +1232,51 @@ def _check_stage_arguments(device: HostLightingDevice, checks: _Checker, hello: 
             wrong.append(addressing)
     yield checks.check(not wrong, 'UNSTAGE: runs 32, light and action 29, pin and kind 32 per report, one more '
                        'rejected', f"not for addressing {wrong}")
+    if _REACTIVE_ADDRESSING <= hello.addressing_modes:
+        yield from _check_reactive_arguments(device, checks)
+
+
+def _check_reactive_arguments(device: HostLightingDevice, checks: _Checker) -> Iterator[CheckResult]:
+    """Check the entry counts STAGE and UNSTAGE take by reactive LED and by reactive LED action."""
+    entries = (ADDRESSING_REACTIVE_LED, ADDRESSING_REACTIVE_LED_ACTION)
+    counts = [(addressing, count) for addressing in entries
+              for count in (0, stage_capacity(addressing, PIXEL_RGB) + 1)
+              if _status(device.request(CMD_STAGE, bytes([addressing, count]))) != (STATUS_INVALID, 4)]
+    yield checks.check(not counts, 'STAGE by reactive LED and action: n of 0 or above the capacity, status 2 at [4]',
+                       f"not for (addressing, n) {counts}")
+    wrong = []
+    for addressing in entries:
+        capacity = stage_capacity(addressing, None)
+        full = device.request(CMD_UNSTAGE, bytes([addressing, capacity]))
+        over = device.request(CMD_UNSTAGE, bytes([addressing, capacity + 1]))
+        if full[2] != STATUS_OK or full[3] + full[4] != capacity or _status(over) != (STATUS_INVALID, 4):
+            wrong.append(addressing)
+    yield checks.check(not wrong, 'UNSTAGE: reactive LED 32 and reactive LED action 29 per report, one more rejected',
+                       f"not for addressing {wrong}")
+
+
+def _check_reactive_entries(device: HostLightingDevice, checks: _Checker,
+                            leds: tuple[ReactiveLedRecord, ...]) -> Iterator[CheckResult]:
+    """Check STAGE and UNSTAGE by reactive LED and by reactive LED action against page 14."""
+    count = min(len(leds), stage_capacity(ADDRESSING_REACTIVE_LED, PIXEL_RGB) - 1)
+    past = [len(leds)] if len(leds) <= 0xFF else []
+    body = b''.join(bytes([ordinal, 5, 5, 5]) for ordinal in list(range(count)) + past)
+    reply = device.request(CMD_STAGE, bytes([ADDRESSING_REACTIVE_LED, count + len(past)]) + body)
+    yield checks.check(reply[2] == STATUS_OK and (reply[3], reply[4]) == (count, len(past)),
+                       f"STAGE by reactive LED: each ordinal below page {PAGE_REACTIVE_LEDS}'s total applies, the "
+                       "total is skipped")
+    capacity = stage_capacity(ADDRESSING_REACTIVE_LED_ACTION, PIXEL_RGB)
+    present = {led.output.action for led in leds}
+    actions = sorted(present)[:capacity - 1]
+    absent = next(action for action in range(999, 0x8000) if action not in present)
+    body = b''.join(struct.pack('<h', action) + b'\x06' * 3 for action in actions + [absent])
+    reply = device.request(CMD_STAGE, bytes([ADDRESSING_REACTIVE_LED_ACTION, len(actions) + 1]) + body)
+    yield checks.check(reply[2] == STATUS_OK and (reply[3], reply[4]) == (len(actions), 1),
+                       f"STAGE by reactive LED action: each action on page {PAGE_REACTIVE_LEDS} applies, an absent "
+                       "action is skipped")
+    if leds:
+        reply = device.request(CMD_UNSTAGE, bytes([ADDRESSING_REACTIVE_LED, 1, 0]))
+        yield checks.check(reply[2] == STATUS_OK and reply[3] == 1, 'UNSTAGE a reactive LED')
 
 
 def _check_staging(device: HostLightingDevice, checks: _Checker, tables: _Tables,
@@ -1191,6 +1285,8 @@ def _check_staging(device: HostLightingDevice, checks: _Checker, tables: _Tables
     _configured(claim, Settings(brightness_applied=False))
     yield from _check_runs(device, checks, tables['summary'].led_limit, tables[PAGE_LIGHTS])
     yield from _check_entries(device, checks, tables[PAGE_CONTROLS], tables[PAGE_LIGHTS], tables['summary'].led_limit)
+    if tables[PAGE_REACTIVE_LEDS] is not None and _REACTIVE_ADDRESSING <= tables['hello'].addressing_modes:
+        yield from _check_reactive_entries(device, checks, tables[PAGE_REACTIVE_LEDS])
     yield from _check_stage_arguments(device, checks, tables['hello'])
     yield checks.check(device.request(CMD_FILL, bytes([PIXEL_RGBW << 4, 1, 2, 3, 4]))[2] == STATUS_OK, 'FILL RGBW')
     wrong = [pixel_format for pixel_format in _unlisted(tables['hello'].pixel_formats, ((0, 15),))
@@ -1202,9 +1298,11 @@ def _check_staging(device: HostLightingDevice, checks: _Checker, tables: _Tables
 
 def _check_names(device: HostLightingDevice, checks: _Checker, controls: tuple[ControlRecord, ...],
                  lights: tuple[LightRecord, ...], keyboard: tuple[KeyboardMappingRecord, ...],
-                 holds: tuple[BootHoldRecord, ...], carried: dict[int, set[int]],
-                 dpad_mode: int) -> Iterator[CheckResult]:
+                 holds: tuple[BootHoldRecord, ...], reactive: Optional[tuple[ReactiveLedRecord, ...]],
+                 carried: dict[int, set[int]], dpad_mode: int) -> Iterator[CheckResult]:
     """Check page 3: each enum listed, each value once, and a name for every value the other pages carry.
+
+    Without page 14 (reactive None), ReactiveLEDMode is not among the enums the pages carry.
 
     Also page 11's direction flags against page 1's D-pad mode, by the names page 3 gives them.
     """
@@ -1216,7 +1314,8 @@ def _check_names(device: HostLightingDevice, checks: _Checker, controls: tuple[C
                and names.get((NAMES_GPIO_ACTION, record.button.action)) in _DIRECTION_NAMES]
     yield checks.check(not flagged, f"page {PAGE_KEYBOARD_MAPPING} flags no direction in an analog D-pad mode",
                        f"records {flagged}")
-    yield checks.check(set(NAME_ENUMS) <= {enum for enum, _ in pairs}, 'page 3 lists every enum the pages carry',
+    enums = set(NAME_ENUMS) - (set() if reactive is not None else {NAMES_REACTIVE_LED_MODE})
+    yield checks.check(enums <= {enum for enum, _ in pairs}, 'page 3 lists every enum the pages carry',
                        f"enums {sorted({enum for enum, _ in pairs})}")
     yield checks.check(len(set(pairs)) == len(pairs), 'page 3 lists each value once')
     yield checks.check(all(record.name and record.name.isascii() and record.name.isprintable() for record in records),
@@ -1237,6 +1336,12 @@ def _check_names(device: HostLightingDevice, checks: _Checker, controls: tuple[C
     unnamed = {NAME_ENUMS[enum]: sorted(missing) for enum, values in carried.items()
                if (missing := values - {value for named, value in pairs if named == enum})}
     yield checks.check(not unnamed, 'every value pages 1, 2, 8 and 13 carry has a name on page 3', f"{unnamed}")
+    if reactive is not None:
+        modes = {value for enum, value in pairs if enum == NAMES_REACTIVE_LED_MODE}
+        nameless = sorted({led.output.action for led in reactive} - actions)
+        nameless += sorted({mode for led in reactive for mode in (led.modes.down, led.modes.up)} - modes)
+        yield checks.check(not nameless, f"every action and mode on page {PAGE_REACTIVE_LEDS} has a name on page 3",
+                           f"{nameless}")
 
 
 def _check_features(device: HostLightingDevice, checks: _Checker, tables: _Tables,
@@ -1555,7 +1660,7 @@ def _run_checks(device: HostLightingDevice, checks: _Checker, claim: LightsClaim
     _keep(claim)
     token = yield from _check_pages(device, checks, hello)
     _keep(claim)
-    tables = yield from _check_tables(device, checks, token)
+    tables = yield from _check_tables(device, checks, token, hello)
     tables['hello'] = hello
     _keep(claim)
     yield from _check_takeover(device, checks, tables, claim)

@@ -23,7 +23,8 @@ __all__ = ['AnimationRecord', 'BoardListing', 'BootHold', 'BootHoldRecord', 'Boo
            'Identity', 'InputModeAuthentication', 'InputModeCapabilities', 'InputModeDeviceTypes', 'InputModeFlags',
            'InputModeRecord', 'Instances', 'KeyboardButton', 'KeyboardFlags', 'KeyboardMappingRecord', 'LedRange',
            'LightKind', 'LightRecord', 'NameRecord', 'Owner', 'PageHeader', 'PageRead',
-           'PaletteSlot', 'Position', 'Profile', 'ProfileRecord', 'Requirements', 'Settings', 'Speeds',
+           'PaletteSlot', 'Position', 'Profile', 'ProfileRecord', 'ReactiveLedModes', 'ReactiveLedOutput',
+           'ReactiveLedRecord', 'ReactiveLedTotal', 'Requirements', 'Settings', 'Speeds',
            'StageOutcome', 'State', 'StateChanged', 'StateRecord', 'Summary', 'SummaryRecord', 'jsonable']
 
 # the configuration pages, with change counters in the Summary's Changes group in page order
@@ -408,18 +409,27 @@ class Changes:
         return self.counters[page - _FIRST_CONFIGURATION_PAGE]
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReactiveLedTotal:
+    """Page 8's Reactive LEDs group: page 14's total."""
+
+    total: int
+
+
 class SummaryRecord(_Record):
-    """A page 8 record."""
+    """A page 8 record. A board without page 14 does not return the Reactive LEDs group."""
 
     PAGE = 8
-    GROUPS = ('summary', 'changes')
-    __slots__ = ('_summary', '_changes')
+    GROUPS = ('summary', 'changes', 'reactive_leds')
+    __slots__ = ('_summary', '_changes', '_reactive_leds')
     summary = _Group[Summary]()
     changes = _Group[Changes]()
+    reactive_leds = _Group[ReactiveLedTotal]()
 
-    def __init__(self, *, ordinal: int, summary: Optional[Summary] = None, changes: Optional[Changes] = None) -> None:
+    def __init__(self, *, ordinal: int, summary: Optional[Summary] = None, changes: Optional[Changes] = None,
+                 reactive_leds: Optional[ReactiveLedTotal] = None) -> None:
         """Hold the groups a read returned, None for the others."""
-        super().__init__(ordinal, {'summary': summary, 'changes': changes})
+        super().__init__(ordinal, {'summary': summary, 'changes': changes, 'reactive_leds': reactive_leds})
 
 
 # page 9, Profiles
@@ -640,6 +650,40 @@ class AnimationRecord(_Record):
     def __init__(self, *, ordinal: int, effects: Optional[Effects] = None, speeds: Optional[Speeds] = None) -> None:
         """Hold the groups a read returned, None for the others."""
         super().__init__(ordinal, {'effects': effects, 'speeds': speeds})
+
+
+# page 14, Reactive LEDs
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReactiveLedOutput:
+    """Page 14's first group: the reactive LED's GPIO pin, the action of the button it follows, and its flag."""
+
+    pin: int
+    action: int
+    shared: bool                # an earlier record's LED is on the same PWM output, and both show this one's level
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReactiveLedModes:
+    """Page 14's second group: the ReactiveLEDMode shown while the button is pressed and while it is released."""
+
+    down: int
+    up: int
+
+
+class ReactiveLedRecord(_Record):
+    """A page 14 record."""
+
+    PAGE = 14
+    GROUPS = ('output', 'modes')
+    __slots__ = ('_output', '_modes')
+    output = _Group[ReactiveLedOutput]()
+    modes = _Group[ReactiveLedModes]()
+
+    def __init__(self, *, ordinal: int, output: Optional[ReactiveLedOutput] = None,
+                 modes: Optional[ReactiveLedModes] = None) -> None:
+        """Hold the groups a read returned, None for the others."""
+        super().__init__(ordinal, {'output': output, 'modes': modes})
 
 
 # the other replies

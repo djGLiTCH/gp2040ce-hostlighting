@@ -10,10 +10,10 @@ See LICENSES/GPL-3.0-or-later.txt at the repository root.
 
 # packaging/icons
 
-The hlp icon: a leverless controller's buttons, each its own hue. The large
-sizes show the whole layout, 48 and 32 pixels the eight action buttons, 24 and
-16 pixels four buttons. `scripts/make_icons.py` draws every file here; draw them
-again with it rather than editing them.
+The hlp icon shows a leverless controller's buttons, each in its own hue. The
+large sizes show the whole layout, 48 and 32 pixels the eight action buttons,
+24 and 16 pixels four buttons. `scripts/make_icons.py` draws every file here.
+Draw them again with it, and do not edit them.
 
 | File | What it does |
 |---|---|

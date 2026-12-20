@@ -14,11 +14,12 @@ import pytest
 
 from gp2040ce_hostlighting import protocol as hl
 from gp2040ce_hostlighting.cache import ConfigurationCache
-from gp2040ce_hostlighting.testing import ModelBoard, control_record, fake_device, light_record, summary_record
+from gp2040ce_hostlighting.testing import (ModelBoard, control_record, fake_device, light_record, reactive_led_record,
+                                           summary_record)
 
 # the configuration pages, which a refresh reads first
 EVERY_PAGE = {hl.PAGE_SUMMARY, hl.PAGE_PROFILES, hl.PAGE_CONTROLS, hl.PAGE_KEYBOARD_MAPPING, hl.PAGE_LIGHTS,
-              hl.PAGE_ANIMATIONS}
+              hl.PAGE_ANIMATIONS, hl.PAGE_REACTIVE_LEDS}
 
 
 def reads(board) -> list:
@@ -34,14 +35,15 @@ def test_the_first_refresh_reads_every_kept_page(hlp_fake_device, hlp_fake_board
     assert cache.summary is None and cache.lights is None and cache.token is None
     assert cache.refresh(hlp_fake_device) == EVERY_PAGE
     token = hlp_fake_board.token
-    assert reads(hlp_fake_board) == [(hl.PAGE_SUMMARY, 0, 0b11), (hl.PAGE_PROFILES, token, 0b1),
+    assert reads(hlp_fake_board) == [(hl.PAGE_SUMMARY, 0, 0b111), (hl.PAGE_PROFILES, token, 0b1),
                                      (hl.PAGE_CONTROLS, token, 0b1111), (hl.PAGE_KEYBOARD_MAPPING, token, 0b11),
-                                     (hl.PAGE_LIGHTS, token, 0b111111), (hl.PAGE_ANIMATIONS, token, 0b11)]
+                                     (hl.PAGE_LIGHTS, token, 0b111111), (hl.PAGE_ANIMATIONS, token, 0b11),
+                                     (hl.PAGE_REACTIVE_LEDS, token, 0b11)]
     assert cache.token == token and cache.summary.led_extent == 19 and cache.counters == (0,) * 8
     assert len(cache.profiles) == 1 and len(cache.controls) == 3 and len(cache.lights) == 2
     assert len(cache.keyboard_mapping) == len(hlp_fake_board.keyboard_actions)
     assert cache.animations[0].speeds.idle == 5
-    assert cache.refresh(hlp_fake_device) == frozenset() and reads(hlp_fake_board)[-1] == (8, 0, 0b11)
+    assert cache.refresh(hlp_fake_device) == frozenset() and reads(hlp_fake_board)[-1] == (8, 0, 0b111)
 
 
 def test_a_changed_page_is_read_again_and_lights_by_the_groups_that_change(hlp_fake_device, hlp_fake_board):
@@ -122,15 +124,15 @@ def test_a_page_added_to_those_kept_is_read_at_the_next_refresh(hlp_fake_device,
 
 
 def test_a_mask_of_0_is_every_group_and_an_undecoded_page_is_refused(hlp_fake_device, hlp_fake_board):
-    """Test that masks of 0 read every group, Lights again by groups 1-3, and that page 14 cannot be kept."""
+    """Test that masks of 0 read every group, Lights again by groups 1-3, and that page 15 cannot be kept."""
     cache = ConfigurationCache(hlp_fake_device.hello(), {hl.PAGE_SUMMARY: 0, hl.PAGE_LIGHTS: 0})
     cache.refresh(hlp_fake_device)
     assert cache.summary is not None and cache.masks[hl.PAGE_LIGHTS] == 0b111111
     hlp_fake_board.reconfigure(lights=hlp_fake_board.lights)
     cache.refresh(hlp_fake_device)
     assert reads(hlp_fake_board)[-1][2] == 0b1110 and cache.moved == {hl.PAGE_LIGHTS}
-    cache.pages = cache.pages | {14}
-    with pytest.raises(ValueError, match='not 14'):
+    cache.pages = cache.pages | {15}
+    with pytest.raises(ValueError, match='not 15'):
         cache.refresh(hlp_fake_device)
 
 
@@ -147,6 +149,35 @@ def test_the_lights_an_entry_reaches_and_the_controls_by_key_or_action(hlp_fake_
         cache.lights_reached(hl.ADDRESSING_LED_RUN, 0)
     assert [control.input.key for control in cache.controls_with(action=1)] == [2]
     assert cache.controls_with(key=12)[0].input.action == 13 and cache.controls_with(key=12, action=1) == ()
+    with pytest.raises(ValueError, match='reaches reactive LEDs'):
+        cache.lights_reached(hl.ADDRESSING_REACTIVE_LED, 0)
+
+
+def test_the_reactive_leds_an_entry_reaches(hlp_fake_device, hlp_fake_board):
+    """Test reactive_leds_reached(): by ordinal and by action, none past the total, and only reactive addressing."""
+    hlp_fake_board.reactive_leds = [reactive_led_record(5, 1), reactive_led_record(21, 5),
+                                    reactive_led_record(7, 1)]
+    cache = ConfigurationCache(hlp_fake_device.hello())
+    assert cache.reactive_leds is None and cache.reactive_leds_reached(hl.ADDRESSING_REACTIVE_LED, 0) is None
+    cache.refresh(hlp_fake_device)
+    assert [led.output.pin for led in cache.reactive_leds] == [5, 21, 7]
+    assert cache.reactive_leds_reached(hl.ADDRESSING_REACTIVE_LED, 1) == (1,)
+    assert cache.reactive_leds_reached(hl.ADDRESSING_REACTIVE_LED, 3) == ()
+    assert cache.reactive_leds_reached(hl.ADDRESSING_REACTIVE_LED_ACTION, 1) == (0, 2)
+    assert cache.reactive_leds_reached(hl.ADDRESSING_REACTIVE_LED_ACTION, 9) == ()
+    with pytest.raises(ValueError, match='does not reach reactive LEDs'):
+        cache.reactive_leds_reached(hl.ADDRESSING_LIGHT, 0)
+
+
+def test_a_board_without_page_14_keeps_no_reactive_leds(hlp_fake_device, hlp_fake_board):
+    """Test that the cache reads no page 14 from a board that does not list it, and reaches no reactive LED."""
+    hlp_fake_board.pages.discard(hl.PAGE_REACTIVE_LEDS)
+    hlp_fake_board.older_groups[hl.PAGE_SUMMARY] = 2
+    cache = ConfigurationCache(hlp_fake_device.hello())
+    assert hl.PAGE_REACTIVE_LEDS not in cache.refresh(hlp_fake_device)
+    assert all(read[0] != hl.PAGE_REACTIVE_LEDS for read in reads(hlp_fake_board))
+    assert cache.reactive_leds is None and cache.reactive_leds_reached(hl.ADDRESSING_REACTIVE_LED_ACTION, 1) is None
+    assert cache.summary is not None and cache.lights is not None
 
 
 def test_the_keyboard_code_of_an_action_follows_the_mapping(hlp_fake_device):

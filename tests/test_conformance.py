@@ -28,7 +28,7 @@ def test_conformance_passes_on_a_conforming_board(hlp_run_on_model_board, hlp_mo
     hlp_model_board.after[0xFF] = [hello_reply(77)]     # another application's reply during the framing checks
     hlp_run_on_model_board(conformance.conformance, '--quick')
     out = capsys.readouterr().out
-    assert 'FAIL' not in out and 'RESULT: ALL PASS (216 passed, 0 failed)' in out
+    assert 'FAIL' not in out and 'RESULT: ALL PASS (226 passed, 0 failed)' in out
     assert ('input modes: 0 XInput (lighting once a PC is detected), 3 Keyboard (lighting), 4 PS4, '
             '5 Xbox One (not accepted by SET_INPUT_MODE)\n') in out
     assert '1 reports for another application ignored' in out and '20 pipelined: 16 answered' in out
@@ -37,12 +37,54 @@ def test_conformance_passes_on_a_conforming_board(hlp_run_on_model_board, hlp_mo
     assert (hlp_model_board.overlay, hlp_model_board.keepalive_ms, hlp_model_board.brightness) == (0, 2000, 1)
 
 
+def test_conformance_fails_a_board_without_page_14(hlp_run_on_model_board, hlp_model_board, capsys):
+    """Test that a board without page 14 and addressing 8 and 9 fails both bitmaps, and that the rest still runs."""
+    board = hlp_model_board
+    board.pages.discard(hl.PAGE_REACTIVE_LEDS)
+    board.addressing_modes -= {hl.ADDRESSING_REACTIVE_LED, hl.ADDRESSING_REACTIVE_LED_ACTION}
+    board.older_groups[hl.PAGE_SUMMARY] = 2
+    board.names = [record for record in board.name_records() if record[0][0] != hl.NAMES_REACTIVE_LED_MODE]
+    with pytest.raises(SystemExit):
+        hlp_run_on_model_board(conformance.conformance, '--quick')
+    out = capsys.readouterr().out
+    assert "FAIL  pages bitmap lists all of 1.0's  (missing [14])" in out
+    assert "FAIL  addressing modes bitmap lists all of 1.0's  (missing [8, 9])" in out
+    assert 'RESULT: FAIL (214 passed, 2 failed)' in out and 'reactive LED' not in out
+
+
+def test_conformance_passes_a_board_with_reactive_leds(hlp_run_on_model_board, hlp_model_board, capsys):
+    """Test page 14's checks on a board with reactive LEDs, two on one pin."""
+    hlp_model_board.reactive_leds = [testing.reactive_led_record(5, 1),
+                                     testing.reactive_led_record(21, 5, down=2, up=3),
+                                     testing.reactive_led_record(5, -10, shared=True)]
+    hlp_run_on_model_board(conformance.conformance, '--quick')
+    out = capsys.readouterr().out
+    assert 'FAIL' not in out and 'RESULT: ALL PASS (227 passed, 0 failed)' in out
+    assert 'reactive LEDs: 3' in out and 'UNSTAGE a reactive LED' in out
+    assert hlp_model_board.level_frames and not hlp_model_board.staged_levels
+
+
+@pytest.mark.parametrize('records, failed', [
+    ([testing.reactive_led_record(5, 1, shared=True)], 'shared never on the first LED'),
+    ([testing.reactive_led_record(5, 1), testing.reactive_led_record(5, 2)], 'shared never on the first LED'),
+    ([testing.reactive_led_record(5, 1, down=4)], 'every action and mode on page 14 has a name'),
+])
+def test_conformance_fails_wrong_reactive_leds(hlp_run_on_model_board, hlp_model_board, capsys, records, failed):
+    """Test that a shared flag on the first LED or missing on a later LED on its pin, or an unnamed mode, fails."""
+    hlp_model_board.reactive_leds = records
+    with pytest.raises(SystemExit):
+        hlp_run_on_model_board(conformance.conformance, '--quick')
+    out = capsys.readouterr().out
+    assert f"FAIL  page 14: {failed}" in out or f"FAIL  {failed}" in out
+    assert out.count('  FAIL  ') == 1
+
+
 def test_conformance_settings_change_and_restore(hlp_run_on_model_board, hlp_model_board, capsys):
     """Test --settings: brightness, animation and a speed change live, send events and are put back."""
     before = (hlp_model_board.state[0][2:7], list(hlp_model_board.animations))
     hlp_run_on_model_board(conformance.conformance, '--quick', '--settings')
     out = capsys.readouterr().out
-    assert 'Settings (writes the settings flash):' in out and 'RESULT: ALL PASS (227 passed, 0 failed)' in out
+    assert 'Settings (writes the settings flash):' in out and 'RESULT: ALL PASS (237 passed, 0 failed)' in out
     hlp_model_board._refresh()
     assert (hlp_model_board.state[0][2:7], list(hlp_model_board.animations)) == before
 
@@ -177,7 +219,7 @@ def test_conformance_passes_holding_an_exclusive_claim(hlp_run_on_model_board, h
     """Test hlp-conformance --exclusive: every check passes under its own exclusive claim, given up after."""
     hlp_run_on_model_board(conformance.conformance, '--quick', '--exclusive')
     out = capsys.readouterr().out
-    assert 'FAIL' not in out and 'RESULT: ALL PASS (216 passed, 0 failed)' in out
+    assert 'FAIL' not in out and 'RESULT: ALL PASS (226 passed, 0 failed)' in out
     assert hlp_model_board.sent(hl.CMD_CLAIM)[0][24] == hl.CLAIM_EXCLUSIVE and hlp_model_board.holder_token == 0
 
 
@@ -233,9 +275,9 @@ def test_conformance_passes_a_board_with_later_additions(hlp_run_on_model_board,
     hlp_model_board.answer = later
     hlp_run_on_model_board(conformance.conformance, '--quick')
     out = capsys.readouterr().out
-    assert 'RESULT: ALL PASS (216 passed, 0 failed)' in out
-    assert 'commands beyond 2.1: [6]' in out and 'pages beyond 2.1: [5]' in out
-    assert 'pixel formats beyond 2.1: [3]' in out and 'events beyond 2.1: [1]' in out
+    assert 'RESULT: ALL PASS (226 passed, 0 failed)' in out
+    assert 'commands beyond 1.0: [6]' in out and 'pages beyond 1.0: [5]' in out
+    assert 'pixel formats beyond 1.0: [3]' in out and 'events beyond 1.0: [1]' in out
     assert 'unlisted command 0x07: status 1' in out and 'unlisted page 6: status 2 at [3]' in out
     formats = [request[3] >> 4 for request in hlp_model_board.sent(hl.CMD_STAGE) + hlp_model_board.sent(hl.CMD_FILL)]
     assert 3 not in formats and 4 in formats and 15 in formats
@@ -257,8 +299,8 @@ def test_conformance_reports_a_missing_capability(hlp_run_on_model_board, hlp_mo
     with pytest.raises(SystemExit):
         hlp_run_on_model_board(conformance.conformance, '--quick')
     out = capsys.readouterr().out
-    assert "FAIL  commands bitmap lists all of 2.1's  (missing [51])" in out
-    assert "FAIL  request flags bitmap lists all of 2.1's  (missing [3])" in out
+    assert "FAIL  commands bitmap lists all of 1.0's  (missing [51])" in out
+    assert "FAIL  request flags bitmap lists all of 1.0's  (missing [3])" in out
 
 
 def test_conformance_fails_a_page_stride_and_goes_on(hlp_run_on_model_board, hlp_model_board, capsys):
@@ -409,7 +451,7 @@ def test_conformance_notes_an_unknown_key(hlp_run_on_model_board, hlp_model_boar
     hlp_model_board.controls[1] = control_record(0x40, 13, lit=0, light_count=0)
     hlp_run_on_model_board(conformance.conformance, '--quick')
     out = capsys.readouterr().out
-    assert 'keys beyond 2.1: key 0x40' in out and 'FAIL' not in out
+    assert 'keys beyond 1.0: key 0x40' in out and 'FAIL' not in out
 
 
 def test_conformance_reports_a_none_key(hlp_run_on_model_board, hlp_model_board, capsys):
@@ -532,7 +574,7 @@ def test_conformance_on_a_board_without_led_output(hlp_run_on_model_board, hlp_m
     out = capsys.readouterr().out
     # no lights: the light run, entry and UNSTAGE checks have nothing to address
     assert 'no LED output, so no brightness, animation or speed to change' in out
-    assert 'RESULT: ALL PASS (205 passed, 0 failed)' in out
+    assert 'RESULT: ALL PASS (215 passed, 0 failed)' in out
 
 
 def test_conformance_passes_a_board_with_lights_past_the_limit(hlp_run_on_model_board, hlp_model_board, capsys):
@@ -547,7 +589,7 @@ def test_conformance_passes_a_board_with_lights_past_the_limit(hlp_run_on_model_
                                    unlit_controls=0, lights=4, animations=1)
     hlp_run_on_model_board(conformance.conformance, '--quick')
     out = capsys.readouterr().out
-    assert 'RESULT: ALL PASS (216 passed, 0 failed)' in out
+    assert 'RESULT: ALL PASS (226 passed, 0 failed)' in out
     assert 'PASS  light run: every light within the limit applies, the rest are skipped' in out
 
 
@@ -560,7 +602,7 @@ def test_conformance_passes_a_board_with_a_light_of_no_leds(hlp_run_on_model_boa
     hlp_run_on_model_board(conformance.conformance, '--quick')
     out = capsys.readouterr().out
     assert 'PASS  extent = highest LED below the limit + 1' in out
-    assert 'RESULT: ALL PASS (216 passed, 0 failed)' in out
+    assert 'RESULT: ALL PASS (226 passed, 0 failed)' in out
 
 
 def test_bench_prints_the_figures(hlp_run_on_model_board, hlp_model_board, capsys):
@@ -866,10 +908,10 @@ def test_conformance_prints_json_and_the_usual_lines_to_stderr(hlp_run_on_model_
     hlp_run_on_model_board(conformance.conformance, '--quick', '--json')
     captured = capsys.readouterr()
     data = json.loads(captured.out)
-    assert (data['passed'], data['failed'], data['quick'], data['settings']) == (216, 0, True, False)
-    assert sum(1 for result in data['results'] if result['passed']) == 216
+    assert (data['passed'], data['failed'], data['quick'], data['settings']) == (226, 0, True, False)
+    assert sum(1 for result in data['results'] if result['passed']) == 226
     assert {'section', 'what', 'passed', 'detail'} == set(data['results'][0])
-    assert 'RESULT: ALL PASS (216 passed, 0 failed)' in captured.err
+    assert 'RESULT: ALL PASS (226 passed, 0 failed)' in captured.err
 
 
 def test_conformance_checks_the_keyboard_mapping_flags(hlp_run_on_model_board, hlp_model_board, capsys):
@@ -933,10 +975,10 @@ def test_conformance_passes_a_board_without_keyboard_mapping_changes(hlp_run_on_
     out = capsys.readouterr().out
     assert "        command 0x34 (SET_KEYBOARD_MAPPING) not listed: the board's settings do not allow keyboard " \
            "mapping changes, so its checks are skipped" in out
-    assert 'commands beyond 2.1' not in out
+    assert 'commands beyond 1.0' not in out
     assert 'PASS  unlisted command 0x34: status 1' in out
     assert 'PASS  SET_KEYBOARD_MAPPING unlisted: status 1 without HOLDER too' in out
-    assert 'FAIL' not in out and 'RESULT: ALL PASS (218 passed, 0 failed)' in out
+    assert 'FAIL' not in out and 'RESULT: ALL PASS (228 passed, 0 failed)' in out
     # the framing check's request and the exclusive claim's, and no other
     assert len(hlp_model_board.sent(hl.CMD_SET_KEYBOARD_MAPPING)) == 2
 
@@ -952,14 +994,14 @@ def test_conformance_fails_an_unlisted_keyboard_mapping_refused_as_claimed(hlp_r
     out = capsys.readouterr().out
     assert 'FAIL  SET_KEYBOARD_MAPPING unlisted: status 1 without HOLDER too' in out
     assert 'PASS  unlisted command 0x34: status 1' in out
-    assert 'RESULT: FAIL (209 passed, 1 failed)' in out
+    assert 'RESULT: FAIL (219 passed, 1 failed)' in out
 
 
 def test_conformance_checks_keyboard_mapping_changes_a_board_lists(hlp_run_on_model_board, capsys):
-    """Test that a board listing SET_KEYBOARD_MAPPING has it checked, not noted as beyond 2.1 or skipped."""
+    """Test that a board listing SET_KEYBOARD_MAPPING has it checked, not noted as beyond 1.0 or skipped."""
     hlp_run_on_model_board(conformance.conformance, '--quick')
     out = capsys.readouterr().out
-    assert 'commands beyond 2.1' not in out and '(SET_KEYBOARD_MAPPING) not listed' not in out
+    assert 'commands beyond 1.0' not in out and '(SET_KEYBOARD_MAPPING) not listed' not in out
     assert 'PASS  SET_KEYBOARD_MAPPING count 0: status 2 at [6]' in out
 
 
@@ -972,7 +1014,7 @@ def test_conformance_fails_a_board_that_ignores_the_profile(hlp_run_on_model_boa
         hlp_run_on_model_board(conformance.conformance, '--quick')
     out = capsys.readouterr().out
     assert 'FAIL  SET_KEYBOARD_MAPPING another profile: status 3' in out
-    assert 'RESULT: FAIL (215 passed, 1 failed)' in out
+    assert 'RESULT: FAIL (225 passed, 1 failed)' in out
 
 
 def test_conformance_fails_a_board_checking_the_profile_first(hlp_run_on_model_board, hlp_model_board, capsys):
@@ -984,7 +1026,7 @@ def test_conformance_fails_a_board_checking_the_profile_first(hlp_run_on_model_b
         hlp_run_on_model_board(conformance.conformance, '--quick')
     out = capsys.readouterr().out
     assert 'FAIL  SET_KEYBOARD_MAPPING first record at the total under another profile' in out
-    assert 'RESULT: FAIL (215 passed, 1 failed)' in out
+    assert 'RESULT: FAIL (225 passed, 1 failed)' in out
 
 
 def test_conformance_reports_a_refused_keyboard_put_back_and_runs_on(hlp_run_on_model_board, hlp_model_board,
@@ -1039,7 +1081,7 @@ def test_conformance_fails_a_write_of_the_codes_shown(hlp_run_on_model_board, hl
             hlp_run_on_model_board(conformance.conformance, '--quick')
         out = capsys.readouterr().out
         assert 'FAIL  SET_KEYBOARD_MAPPING of the codes shown writes nothing to flash: no reply pause' in out
-        assert 'RESULT: FAIL (215 passed, 1 failed)' in out
+        assert 'RESULT: FAIL (225 passed, 1 failed)' in out
 
 
 def test_conformance_takes_a_hold_on_high_pins_alone(hlp_run_on_model_board, hlp_model_board, capsys):

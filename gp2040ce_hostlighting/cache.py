@@ -18,18 +18,19 @@ Like the device, a cache belongs to one thread.
 from typing import Any, Optional
 
 from gp2040ce_hostlighting.protocol import (ADDRESSING_ACTION, ADDRESSING_KIND, ADDRESSING_LIGHT, ADDRESSING_PIN,
-                                            PAGE_ANIMATIONS, PAGE_CONTROLS, PAGE_GROUPS, PAGE_KEYBOARD_MAPPING,
-                                            PAGE_LIGHTS, PAGE_PROFILES, PAGE_SUMMARY, HostLightingDevice,
+                                            ADDRESSING_REACTIVE_LED, ADDRESSING_REACTIVE_LED_ACTION, PAGE_ANIMATIONS,
+                                            PAGE_CONTROLS, PAGE_GROUPS, PAGE_KEYBOARD_MAPPING, PAGE_LIGHTS,
+                                            PAGE_PROFILES, PAGE_REACTIVE_LEDS, PAGE_SUMMARY, HostLightingDevice,
                                             HostLightingError, HostLightingIncompatibleError,
                                             HostLightingStaleTokenError)
 from gp2040ce_hostlighting.records import (AnimationRecord, ControlRecord, Hello, KeyboardMappingRecord, LightRecord,
-                                           ProfileRecord, Summary)
+                                           ProfileRecord, ReactiveLedRecord, Summary)
 
 __all__ = ['ConfigurationCache']
 
 # the configuration pages, the Summary first
 _CONFIGURATION_PAGES = (PAGE_SUMMARY, PAGE_PROFILES, PAGE_CONTROLS, PAGE_KEYBOARD_MAPPING, PAGE_LIGHTS,
-                        PAGE_ANIMATIONS)
+                        PAGE_ANIMATIONS, PAGE_REACTIVE_LEDS)
 # the configuration pages with change counters in the Summary, 8 to 15
 _COUNTED_PAGES = range(PAGE_SUMMARY, PAGE_SUMMARY + 8)
 # the Lights groups a profile switch changes: kind and flags, owner, owner instances
@@ -72,10 +73,12 @@ class ConfigurationCache:
         :param addressing: ADDRESSING_LIGHT, ADDRESSING_PIN, ADDRESSING_ACTION or ADDRESSING_KIND
         :param address: the entry's address
         :return: the ordinals, or None while the Summary or the Lights groups this needs are not read
-        :raises ValueError: for a run's addressing
+        :raises ValueError: for a run's addressing or a reactive LED's
         """
         group = {ADDRESSING_LIGHT: 'leds', ADDRESSING_PIN: 'owner', ADDRESSING_ACTION: 'owner',
                  ADDRESSING_KIND: 'kind'}.get(addressing)
+        if addressing in (ADDRESSING_REACTIVE_LED, ADDRESSING_REACTIVE_LED_ACTION):
+            raise ValueError(f"addressing {addressing} reaches reactive LEDs, not lights")
         if group is None:
             raise ValueError(f"addressing {addressing} is a run, not an entry")
         lights = self.lights
@@ -93,6 +96,25 @@ class ConfigurationCache:
             return (owner.pin if addressing == ADDRESSING_PIN else owner.action) == address
         return tuple(light.ordinal for light in lights
                      if matches(light) and light.leds.led_count and light.leds.first_led < limit)
+
+    def reactive_leds_reached(self, addressing: int, address: int) -> Optional[tuple[int, ...]]:
+        """Give the ordinals of the reactive LEDs a STAGE entry reaches, as the board resolves it.
+
+        A reactive LED ordinal reaches that reactive LED, and an action every reactive LED with that action.
+
+        :param addressing: ADDRESSING_REACTIVE_LED or ADDRESSING_REACTIVE_LED_ACTION
+        :param address: the entry's address
+        :return: the ordinals, or None while page 14's output group is not read
+        :raises ValueError: for any other addressing
+        """
+        if addressing not in (ADDRESSING_REACTIVE_LED, ADDRESSING_REACTIVE_LED_ACTION):
+            raise ValueError(f"addressing {addressing} does not reach reactive LEDs")
+        leds = self.reactive_leds
+        if leds is None or not all(led.has('output') for led in leds):
+            return None
+        if addressing == ADDRESSING_REACTIVE_LED:
+            return tuple(led.ordinal for led in leds if led.ordinal == address)
+        return tuple(led.ordinal for led in leds if led.output.action == address)
 
     def controls_with(self, key: Optional[int] = None,
                       action: Optional[int] = None) -> Optional[tuple[ControlRecord, ...]]:
@@ -162,6 +184,11 @@ class ConfigurationCache:
     def animations(self) -> Optional[tuple[AnimationRecord, ...]]:
         """The page 13 records, or None until read."""
         return self._tables.get(PAGE_ANIMATIONS)
+
+    @property
+    def reactive_leds(self) -> Optional[tuple[ReactiveLedRecord, ...]]:
+        """The page 14 records, or None until read or for a board without page 14."""
+        return self._tables.get(PAGE_REACTIVE_LEDS)
 
     def clear(self) -> None:
         """Drop everything read, as a host does after a replug, reboot or input-mode change."""

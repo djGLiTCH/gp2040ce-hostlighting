@@ -395,7 +395,7 @@ def test_a_runner_and_a_group_with_a_board_on_an_older_version(monkeypatch):
     board.hooks.append(once(leave, lambda on: on.unplug()))
 
     def come_back(board_id):
-        board.version = (hl.PROTOCOL_MAJOR, hl.PROTOCOL_MINIMUM_MINOR - 1)
+        board.version = (hl.PROTOCOL_MAJOR - 1, 0)
         board.replug()
         return hl.find_board(board_id)
     runner = SessionRunner(Session(hl.open_device(), 'host', reopen=come_back), on_end=ended.put, poll_seconds=0.01)
@@ -586,7 +586,7 @@ def test_the_watcher_asks_a_board_it_refuses_once(monkeypatch, caplog):
     """Test that a board with an unsupported protocol version is asked once, and again after it was away."""
     board = FakeBoard()
     attach(monkeypatch, board)
-    version, board.version = board.version, (hl.PROTOCOL_MAJOR, hl.PROTOCOL_MINIMUM_MINOR - 1)
+    version, board.version = board.version, (hl.PROTOCOL_MAJOR - 1, 0)
     watcher = BoardWatcher()
     for _ in range(PROBE_TRIES):
         assert watcher.poll() == (frozenset(), frozenset())

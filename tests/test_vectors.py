@@ -59,8 +59,8 @@ def test_the_comparison_takes_another_minor_version_but_not_another_major():
         reply[7:9] = bytes([major, minor])
         return script.compare(vector, [dict(vector['steps'][0], reports=[reply.hex()])], *start)
 
-    assert replay(2, 9) == []
-    assert replay(3, 1)[0].startswith('  HELLO')
+    assert replay(1, 9) == []
+    assert replay(2, 1)[0].startswith('  HELLO')
 
 
 def test_the_vectors_file_alone_replays_on_the_model():

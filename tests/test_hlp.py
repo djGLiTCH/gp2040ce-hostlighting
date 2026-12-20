@@ -211,6 +211,7 @@ def test_hlp_menu_waits_for_a_board(monkeypatch, capsys):
         if isinstance(found, Exception):
             raise found
         return found
+    attach(monkeypatch)
     monkeypatch.setitem(hlp.COMMANDS, 'ping', lambda: seen.append(list(sys.argv)))
     monkeypatch.setattr(hlp, 'list_boards', look)
     monkeypatch.setattr(sys, 'stdin', _typed('ping', '', 'r', 'r', 'x', 'r', 'ping', ''))
@@ -222,19 +223,30 @@ def test_hlp_menu_waits_for_a_board(monkeypatch, capsys):
     assert seen == [['hlp ping'], ['hlp ping', '--board-id', 'B3']]
 
 
+def test_hlp_menu_names_an_update_for_another_major(monkeypatch, capsys):
+    """Test that a board that speaks another protocol major is not called missing."""
+    attach(monkeypatch, other_majors=(2,))
+    monkeypatch.setattr(sys, 'argv', ['hlp'])
+    monkeypatch.setattr(sys, 'stdin', _typed('q'))
+    hlp.main()
+    out = capsys.readouterr().out
+    assert "Update the board's firmware or this app" in out and 'No board found. Connect' not in out
+
+
 def test_hlp_menu_says_when_a_board_needs_newer_firmware(monkeypatch, capsys, caplog):
     """Test that a board the app refuses is not called missing, and that one it works with is still used."""
     older, board = FakeBoard(), FakeBoard()
-    older.board_id, older.version = bytes(8), (hl.PROTOCOL_MAJOR, hl.PROTOCOL_MINIMUM_MINOR - 1)
+    older.board_id, older.version = bytes(8), (hl.PROTOCOL_MAJOR - 1, 0)
     attach(monkeypatch, older, board)
     board.unplug()
     monkeypatch.setattr(sys, 'argv', ['hlp'])
     monkeypatch.setattr(sys, 'stdin', _typed('q'))
     hlp.main()
     out = capsys.readouterr().out
-    assert "No board with supported firmware found. Update the board's firmware, then r to look again." in out
+    assert ("No board with supported firmware found. Update the board's firmware or this app, then r to look again."
+            in out)
     assert 'Connect a board' not in out and 'board: none chosen' in out
-    assert caplog.text.count('not opened: board 0000000000000000 speaks protocol 2.0') == 1
+    assert caplog.text.count('not opened: board 0000000000000000 speaks protocol 0.0') == 1
     board.replug()
     monkeypatch.setattr(sys, 'stdin', _typed('q'))
     hlp.main()

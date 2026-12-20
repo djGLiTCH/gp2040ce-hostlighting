@@ -32,7 +32,8 @@ from gp2040ce_hostlighting.claim import ClaimState, LightsClaim
 from gp2040ce_hostlighting.enums import read_enum_names
 from gp2040ce_hostlighting.frames import Frame, publish_frame
 from gp2040ce_hostlighting.protocol import (ADDRESS_RANGES, ADDRESSING_ACTION, ADDRESSING_KIND, ADDRESSING_LED_RUN,
-                                            ADDRESSING_LIGHT, ADDRESSING_LIGHT_RUN, ADDRESSING_PIN, ANIMATION_OFF,
+                                            ADDRESSING_LIGHT, ADDRESSING_LIGHT_RUN, ADDRESSING_PIN,
+                                            ADDRESSING_REACTIVE_LED, ADDRESSING_REACTIVE_LED_ACTION, ANIMATION_OFF,
                                             BOOT_HOLD_INPUT_MODE, BOOT_HOLD_PINS, BOOT_HOLD_UF2_BOOTLOADER,
                                             BOOT_HOLD_WEB_CONFIGURATOR, BRIGHTNESS_SAVED, CMD_HELLO,
                                             CMD_SET_KEYBOARD_MAPPING, EVENT_STATE_CHANGED,
@@ -44,13 +45,13 @@ from gp2040ce_hostlighting.protocol import (ADDRESS_RANGES, ADDRESSING_ACTION, A
                                             INPUT_MODE_USB_HOST_UNUSED, KIND_BUTTON, KIND_CASE, KIND_PLAYERS,
                                             KIND_TURBO, PAGE_ANIMATIONS, PAGE_BOOT_HOLDS, PAGE_CONTROLS, PAGE_IDENTITY,
                                             PAGE_INPUT_MODES, PAGE_KEYBOARD_MAPPING, PAGE_LIGHTS, PAGE_NAMES,
-                                            PAGE_PROFILES, PAGE_STATE, PAGE_SUMMARY, PIXEL_RGB, PIXEL_RGBW,
-                                            REBOOT_BOOTSEL, REBOOT_GAMEPAD, REBOOT_WEBCONFIG, SPEED_UNCHANGED,
-                                            STATUS_CLAIMED, TAKEOVER_OVERLAY, TAKEOVER_WHOLE_FRAME,
+                                            PAGE_PROFILES, PAGE_REACTIVE_LEDS, PAGE_STATE, PAGE_SUMMARY, PIXEL_RGB,
+                                            PIXEL_RGBW, REBOOT_BOOTSEL, REBOOT_GAMEPAD, REBOOT_WEBCONFIG,
+                                            SPEED_UNCHANGED, STATUS_CLAIMED, TAKEOVER_OVERLAY, TAKEOVER_WHOLE_FRAME,
                                             HostLightingClaimedError, HostLightingDevice, HostLightingError,
                                             HostLightingRejectedError, HostLightingTimeoutError,
-                                            HostLightingUnansweredError, decode_state_changed, key_name, open_device,
-                                            stage_capacity)
+                                            HostLightingUnansweredError, Requirements, decode_state_changed, key_name,
+                                            open_device, require_capabilities, stage_capacity)
 from gp2040ce_hostlighting.records import (BootHoldRecord, ControlRecord, Hello, Identity, InputModeRecord,
                                            KeyboardMappingRecord, LightRecord, Settings, StateRecord, jsonable)
 
@@ -352,7 +353,8 @@ def caps() -> None:
             PAGE_CONTROLS: lambda: _print_controls(device, names),
             PAGE_KEYBOARD_MAPPING: lambda: _print_keyboard_mapping(device, names),
             PAGE_LIGHTS: lambda: _print_lights(device, names),
-            PAGE_ANIMATIONS: lambda: _print_animations(device, names)}
+            PAGE_ANIMATIONS: lambda: _print_animations(device, names),
+            PAGE_REACTIVE_LEDS: lambda: _print_reactive_leds(device, names)}
         if not chosen:
             _print_hello(hello)
         for page in chosen or pages:
@@ -368,7 +370,7 @@ def caps() -> None:
 CAPS_PAGES = {'identity': PAGE_IDENTITY, 'state': PAGE_STATE, 'input-modes': PAGE_INPUT_MODES, 'names': PAGE_NAMES,
               'boot-holds': PAGE_BOOT_HOLDS, 'summary': PAGE_SUMMARY, 'profiles': PAGE_PROFILES,
               'controls': PAGE_CONTROLS, 'keyboard': PAGE_KEYBOARD_MAPPING, 'lights': PAGE_LIGHTS,
-              'animations': PAGE_ANIMATIONS}
+              'animations': PAGE_ANIMATIONS, 'reactive-leds': PAGE_REACTIVE_LEDS}
 _CAPS_PAGE_NAMES = {number: name for name, number in CAPS_PAGES.items()}
 
 
@@ -392,7 +394,7 @@ def _caps_json(device: HostLightingDevice, hello: Hello, names: bool, chosen: Se
         PAGE_STATE: lambda: device.read_record(PAGE_STATE).records,
         PAGE_SUMMARY: lambda: device.read_record(PAGE_SUMMARY).records}
     for page in (PAGE_INPUT_MODES, PAGE_BOOT_HOLDS, PAGE_PROFILES, PAGE_CONTROLS, PAGE_KEYBOARD_MAPPING, PAGE_LIGHTS,
-                 PAGE_ANIMATIONS):
+                 PAGE_ANIMATIONS, PAGE_REACTIVE_LEDS):
         readers[page] = functools.partial(lambda number: device.read_table(number).records, page)
     if names:
         readers[PAGE_NAMES] = device.read_names
@@ -558,8 +560,9 @@ def _print_summary(device: HostLightingDevice, names: dict[str, dict[int, str]])
           f"{'a' if summary.white_channel else 'no'} white channel")
     print(f"  brightness maximum {summary.brightness_maximum}, {summary.brightness_steps} steps; "
           f"animation speed steps {summary.animation_speed_steps}; grid {summary.grid_width}x{summary.grid_height}")
+    reactive = f", {record.reactive_leds.total} reactive LEDs" if record.has('reactive_leds') else ''
     print(f"  {summary.profiles} profiles, {summary.controls} controls ({summary.lit_controls} lit, "
-          f"{summary.unlit_controls} unlit), {summary.lights} lights, {summary.animations} animations")
+          f"{summary.unlit_controls} unlit), {summary.lights} lights, {summary.animations} animations{reactive}")
     print(f"  USB host peripheral {'enabled' if summary.usb_host else 'not enabled'}")
     print(f"  button layouts {_named(summary.button_layout, names, 'ButtonLayout')} and "
           f"{_named(summary.button_layout_right, names, 'ButtonLayoutRight')}, orientation "
@@ -648,6 +651,17 @@ def _print_animations(device: HostLightingDevice, names: dict[str, dict[int, str
               f"pressed {_named(effects.pressed, names, 'AnimationPressedEffects')}, "
               f"case {_named(effects.case, names, 'AnimationNonPressedEffects')}, "
               f"speeds {speeds.idle}/{speeds.pressed}/{speeds.case}")
+
+
+def _print_reactive_leds(device: HostLightingDevice, names: dict[str, dict[int, str]]) -> None:
+    """Read and print page 14, the Reactive LED add-on's LEDs."""
+    leds = device.read_table(PAGE_REACTIVE_LEDS).records
+    print(f"page {PAGE_REACTIVE_LEDS} (reactive LEDs): {len(leds)}")
+    for led in leds:
+        shared = ', on the PWM output of an earlier LED' if led.output.shared else ''
+        print(f"  {led.ordinal} GP{led.output.pin} action {_named(led.output.action, names, 'GpioAction')}, "
+              f"{_named(led.modes.down, names, 'ReactiveLEDMode')} pressed and "
+              f"{_named(led.modes.up, names, 'ReactiveLEDMode')} released{shared}")
 
 
 @hlp_command
@@ -899,11 +913,13 @@ def fill() -> None:
 
 @hlp_command
 def set_light() -> None:
-    """Colour individual lights by ordinal, pin, action or kind."""
+    """Colour individual lights by ordinal, pin, action or kind, or reactive LEDs by ordinal or action."""
     parser = device_parser(f"Colour lights on a GP2040-CE board by their page {PAGE_LIGHTS} ordinal (or by pin, action "
-                           "or kind), hold, then restore animations. The hold ends early if another application takes "
-                           "the lights over.")
-    parser.add_argument('--by', choices=['light', 'pin', 'action', 'kind'], default='light',
+                           f"or kind), or its reactive LEDs by their page {PAGE_REACTIVE_LEDS} ordinal or action, "
+                           "hold, then restore animations. A reactive LED shows the colour's brightest channel. The "
+                           "hold ends early if another application takes the lights over.")
+    parser.add_argument('--by', choices=['light', 'pin', 'action', 'kind', 'reactive-led', 'reactive-led-action'],
+                        default='light',
                         help=f"what the addresses name (default: light, the page {PAGE_LIGHTS} ordinal)")
     parser.add_argument('--seconds', type=float, default=3.0, help="how long to hold the colours (default: 3)")
     add_claim_arguments(parser)
@@ -912,7 +928,8 @@ def set_light() -> None:
                              "adds a white byte")
     args = parser.parse_args()
     addressing = {'light': ADDRESSING_LIGHT, 'pin': ADDRESSING_PIN, 'action': ADDRESSING_ACTION,
-                  'kind': ADDRESSING_KIND}[args.by]
+                  'kind': ADDRESSING_KIND, 'reactive-led': ADDRESSING_REACTIVE_LED,
+                  'reactive-led-action': ADDRESSING_REACTIVE_LED_ACTION}[args.by]
     low, high = ADDRESS_RANGES[addressing]
     entries = []
     for token in args.entries:
@@ -927,6 +944,7 @@ def set_light() -> None:
     pixel_format = PIXEL_RGBW if any(len(colour) == 4 for _, colour in entries) else PIXEL_RGB
     device = open_device(args.board_id)
     try:
+        require_capabilities(device.hello(), Requirements(addressing_modes=frozenset({addressing})))
         with take_claim(device, 'hlp-set-light', args.exclusive, args.force) as claim:
             outcomes = device.stage_entries(addressing, entries, pixel_format, commit=True)
             applied = sum(outcome.applied for outcome in outcomes)
@@ -938,7 +956,9 @@ def set_light() -> None:
                            for report, outcome in enumerate(outcomes)
                            for bit in range(min(capacity, len(entries) - report * capacity))
                            if not (outcome.outcome >> bit) & 1]
-                print(f"skipped addresses (no light, or none below the LED limit): {missing}")
+                reason = ('no reactive LED' if addressing in (ADDRESSING_REACTIVE_LED, ADDRESSING_REACTIVE_LED_ACTION)
+                          else 'no light, or none below the LED limit')
+                print(f"skipped addresses ({reason}): {missing}")
             claim.keep(args.seconds, lambda: device.stage_entries(addressing, entries, pixel_format, commit=True))
     finally:
         device.close()

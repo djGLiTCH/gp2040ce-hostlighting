@@ -16,8 +16,8 @@ import pytest
 
 from gp2040ce_hostlighting import protocol as hl
 from gp2040ce_hostlighting import records
-from gp2040ce_hostlighting.testing import (boot_hold_record, control_record, light_record, other_event, state_event,
-                                           state_record, summary_record)
+from gp2040ce_hostlighting.testing import (boot_hold_record, control_record, light_record, other_event,
+                                           reactive_led_record, state_event, state_record, summary_record)
 from gp2040ce_hostlighting.tools import commands as tools
 
 
@@ -29,7 +29,7 @@ def test_caps_prints_every_page(hlp_run_on_fake_board, capsys, monkeypatch):
     monkeypatch.setattr(tools, 'enum_names', lambda device=None: names)
     hlp_run_on_fake_board(tools.caps)
     out = capsys.readouterr().out
-    assert 'protocol 2.1, board ID 433030343237362E, reply queue limit 16' in out
+    assert 'protocol 1.0, board ID 433030343237362E, reply queue limit 16' in out
     assert 'firmware version: v0.7.12-88-ga83f820' in out
     assert 'input mode 0 (INPUT_MODE_XINPUT), profile 1, player 1, animation 0, D-pad mode 0, brightness step 5' \
         in out
@@ -167,7 +167,7 @@ def test_reboots_and_ping(hlp_run_on_fake_board, hlp_fake_board, capsys):
     hlp_run_on_fake_board(tools.ping)
     out = capsys.readouterr().out
     assert 'Haute42 COSMOX M Ultra (v0.7.12-88-ga83f820), board ID 433030343237362E' in out
-    assert 'magic GPHL, protocol 2.1, reply queue limit 16' in out and '100 round trips' in out
+    assert 'magic GPHL, protocol 1.0, reply queue limit 16' in out and '100 round trips' in out
 
 
 def test_enum_names_needs_proto_files(monkeypatch):
@@ -282,6 +282,33 @@ def test_set_light_addressing_and_ranges(hlp_run_on_fake_board, hlp_fake_board, 
     with pytest.raises(SystemExit, match='^2$'):
         hlp_run_on_fake_board(tools.set_light, '--by', 'action', '1:FF0000', '-x:FF0000')
     assert 'unrecognized arguments: -x:FF0000' in capsys.readouterr().err
+
+
+def test_caps_and_set_light_reach_the_reactive_leds(hlp_run_on_fake_board, hlp_fake_board, capsys, monkeypatch):
+    """Test hlp-caps' page 14, and hlp-set-light by reactive LED and by its action, refused without the addressing."""
+    names = {'ReactiveLEDMode': {0: 'REACTIVE_LED_STATIC_OFF', 1: 'REACTIVE_LED_STATIC_ON'}}
+    monkeypatch.setattr(tools, 'enum_names', lambda device=None: names)
+    hlp_fake_board.reactive_leds = [reactive_led_record(5, 1), reactive_led_record(21, 5, shared=True, down=3, up=1)]
+    hlp_run_on_fake_board(tools.caps, '--page', 'reactive-leds', '--page', 'summary')
+    out = capsys.readouterr().out
+    assert 'page 14 (reactive LEDs): 2\n' in out and ', 2 reactive LEDs' in out
+    assert '  0 GP5 action 1, 1 (REACTIVE_LED_STATIC_ON) pressed and 0 (REACTIVE_LED_STATIC_OFF) released\n' in out
+    assert '  1 GP21 action 5, 3 pressed and 1 (REACTIVE_LED_STATIC_ON) released, on the PWM output of an earlier ' \
+        'LED\n' in out
+    hlp_run_on_fake_board(tools.set_light, '--by', 'reactive-led', '1:204080', '2:FFFFFF')
+    out = capsys.readouterr().out
+    assert hlp_fake_board.sent(hl.CMD_STAGE)[-1][3:5] == bytes([hl.ADDRESSING_REACTIVE_LED, 2])
+    assert '1 applied, 1 skipped' in out and 'skipped addresses (no reactive LED): [2]' in out
+    hlp_run_on_fake_board(tools.set_light, '--by', 'reactive-led-action', '5:00FF00')
+    assert hlp_fake_board.sent(hl.CMD_STAGE)[-1][3:6] == bytes([hl.ADDRESSING_REACTIVE_LED_ACTION, 1, 5])
+    assert '1 applied, 0 skipped' in capsys.readouterr().out
+    with pytest.raises(SystemExit, match='reactive-led address is 0 to 255'):
+        hlp_run_on_fake_board(tools.set_light, '--by', 'reactive-led', '256:FF0000')
+    hlp_fake_board.addressing_modes.discard(hl.ADDRESSING_REACTIVE_LED)
+    stages = len(hlp_fake_board.sent(hl.CMD_STAGE))
+    with pytest.raises(SystemExit, match=r'does not offer addressing mode 8 \(reactive LED\)'):
+        hlp_run_on_fake_board(tools.set_light, '--by', 'reactive-led', '0:FF0000')
+    assert len(hlp_fake_board.sent(hl.CMD_STAGE)) == stages
 
 
 def test_input_mode_notes_detection(hlp_run_on_fake_board, hlp_fake_board, capsys):
@@ -797,8 +824,8 @@ def test_caps_prints_every_decoded_page_as_json(hlp_run_on_fake_board, hlp_fake_
     """Test hlp-caps --json: HELLO and each page the board lists, the records' groups by field name."""
     hlp_run_on_fake_board(tools.caps, '--json')
     data = json.loads(capsys.readouterr().out)
-    assert data['hello']['major'] == 2 and data['hello']['board_id'] == hlp_fake_board.board_id.hex().upper()
-    assert set(data['pages']) == {'0', '1', '2', '4', '8', '9', '10', '11', '12', '13'}
+    assert data['hello']['major'] == 1 and data['hello']['board_id'] == hlp_fake_board.board_id.hex().upper()
+    assert set(data['pages']) == {'0', '1', '2', '4', '8', '9', '10', '11', '12', '13', '14'}
     assert data['pages']['4'][0]['target'] == {'kind': 2, 'mode': None, 'profile': None, 'locked': False}
     assert data['pages']['2'][3]['mode']['accepted'] is False
     assert data['pages']['12'][0]['leds'] == {'first_led': 0, 'led_count': 1}
@@ -872,7 +899,7 @@ def test_caps_prints_the_pages_chosen(hlp_run_on_fake_board, hlp_fake_board, cap
     hlp_run_on_fake_board(tools.caps, '--page', 'keyboard', '--page', '10', '--page', 'Keyboard')
     out = capsys.readouterr().out
     assert out.startswith('page 11 (keyboard mapping): ') and '\npage 10 (controls): ' in out
-    assert out.count('page 11') == 1 and 'protocol 2.1' not in out and 'page 12' not in out
+    assert out.count('page 11') == 1 and 'protocol 1.0' not in out and 'page 12' not in out
     hlp_run_on_fake_board(tools.caps, '--page', 'names')
     assert 'GpioAction' in capsys.readouterr().out             # asking for page 3 reads it
     hlp_run_on_fake_board(tools.caps, '--page', 'lights', '--json')

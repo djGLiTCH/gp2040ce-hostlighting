@@ -78,7 +78,7 @@ def test_a_board_answers_page_0_stale_or_past_its_record(board_type):
 def test_an_unknown_page_is_refused_before_the_token_is_checked(board_type):
     """Test GET_PAGE of a page the board does not list under a stale token: status 2 at [3], as the firmware."""
     device = fake_device(board_type())
-    reply = device.request(hl.CMD_GET_PAGE, struct.pack('<BHIH', 14, 0, 1, 0))
+    reply = device.request(hl.CMD_GET_PAGE, struct.pack('<BHIH', 15, 0, 1, 0))
     assert reply[2:4] == bytes([hl.STATUS_INVALID, 3])
 
 
@@ -106,14 +106,14 @@ def test_hello_lists_what_the_board_lists_and_the_rest_answers_as_absent(board_t
     board = board_type()
     device = fake_device(board)
     hello = device.hello()
-    assert (hello.major, hello.minor, hello.commands) == (2, 1, frozenset(HELLO_COMMANDS))
-    board.version = (2, 3)
+    assert (hello.major, hello.minor, hello.commands) == (1, 0, frozenset(HELLO_COMMANDS))
+    board.version = (1, 1)
     board.commands.discard(hl.CMD_SET_PROFILE)
     board.pages.discard(hl.PAGE_ANIMATIONS)
     board.events.clear()
     board.addressing_modes.discard(hl.ADDRESSING_ACTION)
     hello = device.hello()
-    assert hello.minor == 3 and hl.CMD_SET_PROFILE not in hello.commands and not hello.events
+    assert hello.minor == 1 and hl.CMD_SET_PROFILE not in hello.commands and not hello.events
     assert hl.PAGE_ANIMATIONS not in hello.pages and hl.ADDRESSING_ACTION not in hello.addressing_modes
     assert device.request(hl.CMD_SET_PROFILE, bytes([1]))[2] == hl.STATUS_UNSUPPORTED
     page = device.request(hl.CMD_GET_PAGE, struct.pack('<BHIH', hl.PAGE_ANIMATIONS, 0, 0, 0))
@@ -528,7 +528,7 @@ def test_a_fake_board_answers_as_the_firmware_does():
     board.take_over()
     state = device.read_record(hl.PAGE_STATE).records[0]
     assert not state.state.takeover_live and state.settings == hl.Settings() and not board.staged
-    assert device.request(hl.CMD_STAGE, bytes([9, 1]))[2:4] == bytes([hl.STATUS_INVALID, 3])
+    assert device.request(hl.CMD_STAGE, bytes([10, 1]))[2:4] == bytes([hl.STATUS_INVALID, 3])
     assert device.request(hl.CMD_FILL, bytes([5 << 4, 1, 2, 3]))[2:4] == bytes([hl.STATUS_INVALID, 3])
     assert device.request(hl.CMD_SET_INPUT_MODE, bytes([200]) + hl.MAGIC_INPUT_MODE)[2] == hl.STATUS_INVALID
     assert device.request(0x06)[2] == hl.STATUS_UNSUPPORTED
