@@ -253,6 +253,11 @@ action entries by reactive LED action too, so each action's reactive LEDs show
 its colour. `unstage_entries()` takes the same flag. The board's `HELLO` reply
 must list that addressing mode.
 
+`subtractive_white()` can lower the highest channel, which is a reactive LED's
+level. A host that converts its colours leaves `reactive_leds` off. It stages
+the reactive LEDs by `ADDRESSING_REACTIVE_LED_ACTION`, with the colours from
+before the conversion.
+
 The board refuses an LED run that reaches past the Summary's `led_limit`, and
 in a report sent with `NO_REPLY` the refusal is silent. `publish_frame()` with
 `led_limit=`, and `Session.show()` always, raise `ValueError` for such a run

@@ -596,6 +596,9 @@ def subtractive_white(colour: tuple[int, ...]) -> tuple[int, int, int, int]:
     W takes min(R, G, B) and each colour channel loses it, so the white part of the colour lands on the white
     emitter. A W the colour already carries is added, up to 255.
 
+    The conversion can lower the highest channel, which is a reactive LED's level. A host stages reactive LEDs with
+    the colour from before the conversion.
+
     :param colour: (red, green, blue) or (red, green, blue, white)
     :return: (red, green, blue, white)
     """
