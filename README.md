@@ -435,6 +435,31 @@ animations can go idle. `frames` keeps every frame it published.
 `open_device()`, `find_board()` and the rest find them. pytest's `monkeypatch`
 fixture takes them off after the test.
 
+A fake board can also answer as a real board did. `hlp capture board.json`
+saves a connected board's `HELLO`, page 0's strings and pages as JSON (see
+`hlp-capture`). `FakeBoard.from_capture('board.json')` then sets up a fake
+board that answers as that board did. `ModelBoard.from_capture()` does the same
+with a state token of its own. `capture_board()` makes a capture from an open
+`HostLightingDevice`. Every profile of the fake board has the keyboard codes of
+the profile active at the capture.
+
+The library ships `HAUTE42_COSMOX_M_ULTRA_GEN2`, a capture of a Haute42 COSMOX
+M Ultra Gen 2. Its Reactive LED add-on is set up for testing, with a reactive
+LED on GP15 for B1 and one on GP22 for B2. The board has no LEDs wired to
+either pin. The example lights both, staged by their actions:
+
+```python
+from gp2040ce_hostlighting.protocol import ADDRESSING_ACTION
+from gp2040ce_hostlighting.testing import (
+    HAUTE42_COSMOX_M_ULTRA_GEN2, FakeBoard, fake_device)
+
+board = FakeBoard.from_capture(HAUTE42_COSMOX_M_ULTRA_GEN2)
+device = fake_device(board)
+device.stage_entries(ADDRESSING_ACTION, [(5, (255, 0, 0)), (6, (0, 0, 255))],
+                     commit=True, reactive_leds=True)
+assert board.level_frames[-1] == {0: 255, 1: 255}
+```
+
 A fake board's `HELLO` comes from its attributes: `magic`, `version`,
 `request_flags`, `commands`, `pages`, `addressing_modes`, `pixel_formats` and
 `events`. By default, they are what the firmware lists with
@@ -533,6 +558,10 @@ KERNEL=="hidraw*", ENV{ID_VENDOR_ID}=="2e8a", ENV{ID_MODEL_ID}=="10c6", ATTRS{bN
   lights, animations or reactive-leds, or their numbers. `--names` reads page 3
   for the enum names when `-P` names none, and `--json` prints the same as JSON.
   Input modes are named from page 2 when `-P` names none.
+* `hlp-capture FILE` saves the board's `HELLO`, page 0's strings and pages as
+  JSON, which `FakeBoard.from_capture()` answers with (see Testing a host). It
+  sends only `HELLO` and `GET_PAGE`, so the board and its settings stay as they
+  are.
 * `hlp-fill` fills the LEDs with a colour
   (`--scope all|buttons|turbo|case|players`) as a quick visual test, then
   restores the board's own animations. `--seconds` sets how long it holds

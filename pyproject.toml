@@ -48,6 +48,7 @@ dev = ["bandit", "flake8", "flake8-blind-except", "flake8-builtins", "flake8-doc
 hlp = "gp2040ce_hostlighting.tools.hlp:main"
 hlp-bench = "gp2040ce_hostlighting.tools.conformance:bench"
 hlp-buttons = "gp2040ce_hostlighting.tools.commands:buttons"
+hlp-capture = "gp2040ce_hostlighting.tools.commands:capture"
 hlp-caps = "gp2040ce_hostlighting.tools.commands:caps"
 hlp-conformance = "gp2040ce_hostlighting.tools.conformance:conformance"
 hlp-fill = "gp2040ce_hostlighting.tools.commands:fill"
@@ -86,6 +87,6 @@ log_cli_level = "WARNING"
 packages = ["gp2040ce_hostlighting", "gp2040ce_hostlighting.tools"]
 
 [tool.setuptools.package-data]
-gp2040ce_hostlighting = ["py.typed"]
+gp2040ce_hostlighting = ["captures/*.json", "py.typed"]
 
 [tool.setuptools_scm]

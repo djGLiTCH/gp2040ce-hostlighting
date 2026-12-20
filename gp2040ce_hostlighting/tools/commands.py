@@ -54,6 +54,7 @@ from gp2040ce_hostlighting.protocol import (ADDRESS_RANGES, ADDRESSING_ACTION, A
                                             open_device, require_capabilities, stage_capacity)
 from gp2040ce_hostlighting.records import (BootHoldRecord, ControlRecord, Hello, Identity, InputModeRecord,
                                            KeyboardMappingRecord, LightRecord, Settings, StateRecord, jsonable)
+from gp2040ce_hostlighting.testing import capture_board
 
 logger = logging.getLogger(__name__)
 
@@ -662,6 +663,23 @@ def _print_reactive_leds(device: HostLightingDevice, names: dict[str, dict[int, 
         print(f"  {led.ordinal} GP{led.output.pin} action {_named(led.output.action, names, 'GpioAction')}, "
               f"{_named(led.modes.down, names, 'ReactiveLEDMode')} pressed and "
               f"{_named(led.modes.up, names, 'ReactiveLEDMode')} released{shared}")
+
+
+@hlp_command
+def capture() -> None:
+    """Save a board's HELLO and pages to a file, for a fake board that answers as the board does."""
+    parser = device_parser("Save a GP2040-CE board's HELLO, page 0's strings and pages as JSON, which "
+                           "FakeBoard.from_capture() and ModelBoard.from_capture() answer with. It sends only HELLO "
+                           "and GET_PAGE, so the board and its settings stay as they are.")
+    parser.add_argument('file', type=pathlib.Path, help="the JSON file to write")
+    args = parser.parse_args()
+    device = open_device(args.board_id)
+    try:
+        captured = capture_board(device)
+    finally:
+        device.close()
+    args.file.write_text(json.dumps(captured, indent=1) + '\n', encoding='utf-8')
+    print(f"{len(captured['pages'])} pages of {captured['identity'][0] or 'the board'} saved to {args.file}")
 
 
 @hlp_command

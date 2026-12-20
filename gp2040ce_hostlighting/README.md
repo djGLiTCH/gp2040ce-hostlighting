@@ -26,5 +26,6 @@ how a host uses it. The commands are in [`tools/`](tools/).
 | `layout.py` | `lights_by_cell()` and `Canvas`, the LED layout grid |
 | `enums.py` | GP2040-CE's enum names, read from its `.proto` files |
 | `conformance.py` | The conformance checks, and the round trip and frame-rate measurements |
-| `testing.py` | Fake boards, a model board and report builders, to test host software without a board |
+| `testing.py` | Fake boards, a model board, report builders and board captures, to test host software without a board |
+| `captures/` | `haute42-cosmox-m-ultra-gen2.json`, a capture of a Haute42 COSMOX M Ultra Gen 2 with two reactive LEDs set up for testing and none wired |
 | `py.typed` | Tells type checkers the package carries type hints |

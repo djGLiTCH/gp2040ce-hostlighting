@@ -30,6 +30,7 @@ from gp2040ce_hostlighting.tools import commands, conformance
 COMMANDS: dict[str, Callable[[], None]] = {
     'bench': conformance.bench,
     'buttons': commands.buttons,
+    'capture': commands.capture,
     'caps': commands.caps,
     'conformance': conformance.conformance,
     'fill': commands.fill,
@@ -46,6 +47,7 @@ COMMANDS: dict[str, Callable[[], None]] = {
 # The commands that need arguments, with the example the menu shows under the usage line when one is named alone.
 # The others run as soon as they are named.
 EXAMPLES = {
+    'capture': "board.json",
     'fill': "FF0000, or --scope case 0000FF --seconds 5",
     'input-mode': "0 (caps lists the modes and which the board accepts)",
     'reboot': "gamepad, webconfig or bootsel",

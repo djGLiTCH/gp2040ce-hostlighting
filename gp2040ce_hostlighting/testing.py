@@ -12,21 +12,31 @@ FakeBoard answers requests as the firmware does. ModelBoard also follows the
 protocol's timing, claim and staging rules, on a clock the caller controls.
 fake_device gives a HostLightingDevice connected to either, and attach()
 puts fake boards on a fake bus, so discovery finds them. The record builders
-make the pages' records, the replies and the events.
+make the pages' records, the replies and the events. capture_board() reads a
+real board, and FakeBoard.from_capture() answers with what it read.
 """
+import dataclasses
+import json
+import os
+import pathlib
 import struct
 import zlib
-from typing import Any, Callable, Iterable, Optional, Sequence, Union
+from typing import Any, Callable, Iterable, Mapping, Optional, Self, Sequence, Union
 
 from gp2040ce_hostlighting import protocol as hl
 # bound at import, so a test that replaces protocol.HostLightingDevice still gets real devices here
 from gp2040ce_hostlighting.protocol import HostLightingDevice
 
-__all__ = ['BOARD_ID', 'FakeBoard', 'ModelBoard', 'attach', 'control_record', 'fake_device', 'hello_reply',
-           'identity_reply', 'keyboard_record', 'light_record', 'other_event', 'page_reply', 'state_event',
-           'state_record', 'summary_record']
+__all__ = ['BOARD_ID', 'CAPTURE_FORMAT', 'FakeBoard', 'HAUTE42_COSMOX_M_ULTRA_GEN2', 'ModelBoard', 'attach',
+           'capture_board', 'control_record', 'fake_device', 'hello_reply', 'identity_reply', 'keyboard_record',
+           'light_record', 'other_event', 'page_reply', 'state_event', 'state_record', 'summary_record']
 
 BOARD_ID = bytes.fromhex('433030343237362E')
+# the layout of a capture, as capture_board() makes it and FakeBoard.from_capture() reads it
+CAPTURE_FORMAT = 1
+# a capture of a Haute42 COSMOX M Ultra Gen 2. Its Reactive LED add-on is set up for testing, with a reactive LED
+# on GP15 for B1 and one on GP22 for B2. The board has no LEDs wired to either pin
+HAUTE42_COSMOX_M_ULTRA_GEN2 = pathlib.Path(__file__).with_name('captures') / 'haute42-cosmox-m-ultra-gen2.json'
 
 
 def page_reply(page: int, records: Sequence[Sequence[bytes]], start: int = 0, mask: int = 0, token: int = 0x1234ABCD,
@@ -246,6 +256,10 @@ _REACTIVE_ADDRESSING = (hl.ADDRESSING_REACTIVE_LED, hl.ADDRESSING_REACTIVE_LED_A
 # page 11's D-pad records, BUTTON_PRESS_UP to BUTTON_PRESS_RIGHT, which the keyboard interface sends only in the
 # digital D-pad mode (page 1's State +9 DPAD_MODE_DIGITAL, 0)
 _DIRECTION_ACTIONS = frozenset(range(1, 5))
+# the pages a capture sets as they are, by the attribute that holds them. _load_capture() decodes pages 1, 8 and 11
+_CAPTURED_TABLES = {hl.PAGE_INPUT_MODES: 'modes', hl.PAGE_NAMES: 'names', hl.PAGE_BOOT_HOLDS: 'boot_holds',
+                    hl.PAGE_PROFILES: 'profiles', hl.PAGE_CONTROLS: 'controls', hl.PAGE_LIGHTS: 'lights',
+                    hl.PAGE_ANIMATIONS: 'animations', hl.PAGE_REACTIVE_LEDS: 'reactive_leds'}
 
 
 def _pixel(data: bytes, pixel_format: int) -> tuple[int, ...]:
@@ -360,8 +374,9 @@ class FakeBoard:
         # button in it with a code sends that code in place of its controller input, a direction only in the
         # digital D-pad mode
         self.keyboard_mask: set[int] = set()
-        self.identity = ['Haute42 COSMOX M Ultra', 'Haute42COSMOXMUltra', 'rp2040', 'v0.7.12-88-ga83f820',
-                         '0.7.12', 'a83f820', 'Release', 'GP2040-CE_0.7.12_Haute42COSMOXMUltra']
+        # page 0's strings, which name no real board
+        self.identity = ['Fake board', 'FakeBoard', 'rp2040', 'v0.8.0', '0.8.0', '0000000', 'Release',
+                         'GP2040-CE_0.8.0_FakeBoard']
         self.token = 0x1234ABCD
         self.requests: list[bytes] = []
         self.outbox = _Outbox(self)
@@ -393,6 +408,50 @@ class FakeBoard:
         # page 14 ordinal -> level, the reactive LEDs staged, and their levels in every frame published
         self.staged_levels: dict[int, int] = {}
         self.level_frames: list[dict[int, int]] = []
+
+    @classmethod
+    def from_capture(cls, capture: Union[Mapping[str, Any], str, os.PathLike[str]]) -> Self:
+        """Set up a board that answers with a captured board's HELLO, page 0's strings and pages.
+
+        Every profile has the keyboard codes of the profile active at the capture.
+
+        :param capture: a capture as capture_board() returns it, or the path of a JSON file that holds one
+        :raises ValueError: for a capture in another format
+        """
+        read: Mapping[str, Any] = capture if isinstance(capture, Mapping) else json.loads(
+            pathlib.Path(capture).read_text(encoding='utf-8'))
+        if read.get('format') != CAPTURE_FORMAT:
+            raise ValueError(f"capture format {read.get('format')}, not {CAPTURE_FORMAT}")
+        board = cls()
+        board._load_capture(read)
+        return board
+
+    def _load_capture(self, capture: Mapping[str, Any]) -> None:
+        """Take a capture's HELLO, strings, token and pages in place of this board's."""
+        hello = hl.decode_hello(bytes.fromhex(capture['hello']))
+        self.magic, self.version, self.board_id = hello.magic, (hello.major, hello.minor), bytes.fromhex(hello.board_id)
+        self.queue_limit = hello.reply_queue_limit
+        self.request_flags, self.commands, self.pages = set(hello.request_flags), set(hello.commands), set(hello.pages)
+        self.addressing_modes, self.pixel_formats = set(hello.addressing_modes), set(hello.pixel_formats)
+        self.events = set(hello.events)
+        self.identity = list(capture['identity'])
+        self.token = capture['token']
+        pages = {int(page): [[bytes.fromhex(group) for group in record] for record in records]
+                 for page, records in capture['pages'].items()}
+        for page, name in _CAPTURED_TABLES.items():
+            if page in pages:
+                setattr(self, name, pages[page])
+        if hl.PAGE_STATE in pages:
+            self.state = pages[hl.PAGE_STATE][0]
+            self.saved_step = self.state[0][8]
+        if hl.PAGE_SUMMARY in pages:
+            self.summary = pages[hl.PAGE_SUMMARY][0]
+        if hl.PAGE_KEYBOARD_MAPPING in pages:
+            mapping = [(struct.unpack_from('<hB', record[0]), record[1][0])
+                       for record in pages[hl.PAGE_KEYBOARD_MAPPING]]
+            self.keyboard_actions = [action for (action, _), _ in mapping]
+            self.keyboard_codes = {1: [code for (_, code), _ in mapping]}
+            self.keyboard_mask = {action for (action, _), flags in mapping if flags & hl.KEYBOARD_SENDS_KEY}
 
     def write(self, data: bytes) -> int:
         """Take one report as hidapi writes it (report ID 0 first) and queue the reply."""
@@ -1027,6 +1086,58 @@ def fake_device(board: FakeBoard) -> hl.HostLightingDevice:
     return device
 
 
+def capture_board(device: HostLightingDevice, attempts: int = 5) -> dict[str, Any]:
+    """Read a board's HELLO, page 0's strings and the records of every page it lists, for FakeBoard.from_capture().
+
+    Only HELLO and GET_PAGE are sent, so the board, its settings and its claim stay as they were. The pages the state
+    token covers are read under one token, and the reads start again when it changes. Field groups this library
+    does not define are left out. The capture is plain data, which json.dump() writes.
+
+    :param device: an open board
+    :param attempts: how many times to start the reads before giving up
+    :return: the format, the HELLO reply, page 0's strings, the state token and each page's records, each record as
+        its field groups in hex
+    :raises HostLightingError: if a page leaves out a field group this library defines, or the state keeps changing
+    """
+    hello = device.request_ok(hl.CMD_HELLO)
+    listed = hl.decode_hello(hello).pages
+    identity = device.read_identity() if hl.PAGE_IDENTITY in listed else hl.Identity()
+    for _ in range(attempts):
+        token, pages = 0, {}
+        for page in sorted(listed & hl.PAGE_GROUPS.keys()):
+            read = _captured_records(device, page, 0 if page == hl.PAGE_NAMES else token)
+            if read is None:
+                break
+            pages[str(page)], token = read[0], token if page == hl.PAGE_NAMES else read[1]
+        else:
+            return {'format': CAPTURE_FORMAT, 'hello': hello.hex(),
+                    'identity': [getattr(identity, field.name) or '' for field in dataclasses.fields(hl.Identity)],
+                    'token': token, 'pages': pages}
+    raise hl.HostLightingError(f"the board's state kept changing during {attempts} captures")
+
+
+def _captured_records(device: HostLightingDevice, page: int, token: int) -> Optional[tuple[list[list[str]], int]]:
+    """Read a page's records as their field groups in hex, and the token they carry, or None when the token is stale.
+
+    :param token: the state token to read under, or 0 for none
+    """
+    widths = hl.PAGE_GROUPS[page]
+    defined = (1 << len(widths)) - 1
+    records: list[list[str]] = []
+    while True:
+        reply = device.get_page(page, len(records), 0, token)
+        if reply[2] == hl.STATUS_STALE:
+            return None
+        header = hl.decode_page_header(reply)
+        if header.count and header.groups & defined != defined:
+            raise hl.HostLightingError(f"page {page} leaves out field groups this library defines")
+        for at in range(hl.HEADER_RECORDS, hl.HEADER_RECORDS + header.count * header.stride, header.stride):
+            ends = [at + sum(widths[:group]) for group in range(len(widths) + 1)]
+            records.append([reply[start:end].hex() for start, end in zip(ends, ends[1:])])
+        if not header.count or len(records) >= header.total:
+            return records, header.token
+
+
 class ModelBoard(FakeBoard):
     """A fake board that follows the protocol's rules, on a clock the caller controls.
 
@@ -1080,6 +1191,16 @@ class ModelBoard(FakeBoard):
         self.stored_profile = int(self.state[0][2])
         self._wake_due: Optional[float] = None   # when a SET_ANIMATION clears the idle flag
         self._hashes: list[int] = []         # each configuration page as last hashed, for the change counters
+        self._refresh()
+        self._seen = (tuple(self.state), self.token)
+
+    def _load_capture(self, capture: Mapping[str, Any]) -> None:
+        """Take a capture's pages, with no takeover live, and follow them from here. The token is this model's own."""
+        super()._load_capture(capture)
+        self.live, self.number = False, self.state[0][7]
+        self.overlay, self.keepalive_ms, self.brightness = struct.unpack('<BHB', self.state[2])
+        self.stored_profile = int(self.state[0][2])
+        self._hashes = []
         self._refresh()
         self._seen = (tuple(self.state), self.token)
 
