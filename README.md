@@ -24,7 +24,7 @@ See LICENSES/GPL-3.0-or-later.txt at the repository root.
   <a href="https://pypi.org/project/gp2040ce-hostlighting/"><img src="https://img.shields.io/pypi/v/gp2040ce-hostlighting" alt="PyPI version"></a>
   <a href="https://github.com/djGLiTCH/gp2040ce-hostlighting/blob/main/LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0--or--later-blue" alt="Licence: GPL-3.0-or-later"></a>
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.14%2B-blue" alt="Python 3.14 or later"></a>
-  <a href="https://github.com/OpenStickCommunity/GP2040-CE"><img src="https://img.shields.io/badge/GP2040--CE-v0.8.0%2B-blue" alt="GP2040-CE v0.8.0 or later"></a>
+  <a href="https://github.com/OpenStickCommunity/GP2040-CE/releases"><img src="https://img.shields.io/badge/GP2040--CE-v0.8.0%2B-blue" alt="GP2040-CE v0.8.0 or later"></a>
 </p>
 
 The library implements the full Host Lighting Protocol, which the Host Lighting
@@ -138,9 +138,11 @@ document the Host Lighting add-on adds to GP2040-CE as `docs/host-lighting.md`.
 
 ## Firmware
 
-A board needs GP2040-CE v0.8.0 or later with the Host Lighting add-on enabled.
-The add-on is off by default, and you turn it on in the web configurator. Use
-the latest release of the library with it.
+The library supports only GP2040-CE v0.8.0 and later. Get the latest release
+from the GP2040-CE
+[Releases page](https://github.com/OpenStickCommunity/GP2040-CE/releases).
+The Host Lighting add-on is off by default, and you turn it on in the web
+configurator. Use the latest release of the library with it.
 
 Until GP2040-CE v0.8.0 is released,
 [HLP v1.0](https://github.com/djGLiTCH/GP2040-CE/releases/tag/HLP_v1.0) has
