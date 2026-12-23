@@ -134,7 +134,7 @@ def _typed(*lines):
 def test_hlp_menu_confirms_input_mode_after_its_checks(hlp_run_on_fake_board, hlp_fake_board, capsys, monkeypatch):
     """Test that the menu asks before an input mode switch only once page 2's checks pass, after any boot holds."""
     monkeypatch.setenv('COLUMNS', '200')
-    monkeypatch.setattr(hlp, 'list_boards', lambda refused: [_board('433030343237362E')])
+    monkeypatch.setattr(hlp, 'list_boards', lambda refused: [_board('433031323334352E')])
     # not accepted, then without the lighting interface (refused, no --force), then Keyboard declined, then confirmed
     monkeypatch.setattr(sys, 'stdin', _typed('input-mode 5', 'input-mode 4', 'input-mode 3', 'n', 'input-mode 3', 'y',
                                              'q'))
@@ -154,16 +154,16 @@ def test_hlp_menu_confirms_input_mode_after_its_checks(hlp_run_on_fake_board, hl
 def test_hlp_menu_picks_the_board_and_runs_commands(hlp_run_on_fake_board, capsys, monkeypatch):
     """Test the menu on one board: picked alone, then a command by number, run at once, and a whole command."""
     monkeypatch.setenv('COLUMNS', '200')
-    monkeypatch.setattr(hlp, 'list_boards', lambda refused: [_board('433030343237362E')])
+    monkeypatch.setattr(hlp, 'list_boards', lambda refused: [_board('433031323334352E')])
     monkeypatch.setattr(sys, 'stdin', _typed(_number('ping'), 'hlp-ping --board-id 4330', 'q'))
     hlp_run_on_fake_board(hlp.main)
     out = capsys.readouterr().out
     assert out.startswith(f'hlp, gp2040ce-hostlighting {commands.version()}\nCopyright (C) 2026 Jacob Simpson')
     assert out.splitlines()[2] == 'https://github.com/djGLiTCH/gp2040ce-hostlighting'
-    assert 'running hlp ping --board-id 433030343237362E\n' in out and 'running hlp ping --board-id 4330\n' in out
-    assert '  1  Fake board  v0.7.12  433030343237362E\nUsing board 1, the only one found.' in out
+    assert 'running hlp ping --board-id 433031323334352E\n' in out and 'running hlp ping --board-id 4330\n' in out
+    assert '  1  Fake board  v0.7.12  433031323334352E\nUsing board 1, the only one found.' in out
     listed = f"{_number('ping'):>3}  ping"
-    assert f'{listed}  ' in out and 'Check a board' in out and 'board: Fake board (433030343237362E)' in out
+    assert f'{listed}  ' in out and 'Check a board' in out and 'board: Fake board (433031323334352E)' in out
     assert f"  examples:  {_number('ping')}    ping    show --seconds 30" in out and 'usage:' not in out
     assert out.count('100 round trips in') == 2 and out.count(listed) == 1     # the list shows once
 

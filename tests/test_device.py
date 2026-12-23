@@ -251,17 +251,17 @@ def test_other_majors_and_the_no_interface_message(monkeypatch):
 def test_several_boards_are_listed_by_label(monkeypatch):
     """Test list_boards() and the several-boards error, which name each board's label."""
     first, second, older = FakeBoard(), FakeBoard(), FakeBoard()
-    second.board_id = bytes.fromhex('4330313435393032')
+    second.board_id = bytes.fromhex('433035343332312E')
     second.identity[0] = 'Second board'
     older.board_id = bytes(8)
     older.answer = lambda command, sequence, request: hello_reply(sequence, major=2, board_id=bytes(8))
     attach(monkeypatch, first, second, older)
     assert hl.list_boards() == [
-        hl.BoardListing(board_id='433030343237362E', board_label='Fake board', firmware_version='v0.8.0',
+        hl.BoardListing(board_id='433031323334352E', board_label='Fake board', firmware_version='v0.8.0',
                         major=1, minor=0),
-        hl.BoardListing(board_id='4330313435393032', board_label='Second board', firmware_version='v0.8.0',
+        hl.BoardListing(board_id='433035343332312E', board_label='Second board', firmware_version='v0.8.0',
                         major=1, minor=0)]
-    with pytest.raises(hl.HostLightingError, match=r'433030343237362E \(Fake board\), 4330313435393032 '
+    with pytest.raises(hl.HostLightingError, match=r'433031323334352E \(Fake board\), 433035343332312E '
                                                    r'\(Second board\)\. Choose one by a board ID prefix'):
         hl.open_device('43')
     assert not first.opened and not second.opened
@@ -270,7 +270,7 @@ def test_several_boards_are_listed_by_label(monkeypatch):
 def test_a_board_with_a_failing_page_0_is_listed_by_its_id(monkeypatch):
     """Test that list_boards() lists a board without page 0, or with a page 0 read that fails, by its ID alone."""
     board, broken = FakeBoard(), FakeBoard()
-    broken.board_id = bytes.fromhex('4330313435393032')
+    broken.board_id = bytes.fromhex('433035343332312E')
     real = broken._page
     broken._page = lambda sequence, request: (
         bytes([hl.CMD_GET_PAGE | hl.REPLY_FLAG, sequence, hl.STATUS_INVALID, 3]) + bytes(60)

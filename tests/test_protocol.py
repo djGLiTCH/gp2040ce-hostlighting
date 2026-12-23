@@ -85,7 +85,7 @@ def test_decode_hello():
     """Test the HELLO reply: magic, version, board ID, queue limit and capability sets."""
     hello = hl.decode_hello(hello_reply())
     assert hello.magic == b'GPHL' and (hello.major, hello.minor) == (1, 0)
-    assert hello.board_id == '433030343237362E' and hello.reply_queue_limit == 16
+    assert hello.board_id == '433031323334352E' and hello.reply_queue_limit == 16
     assert hello.request_flags == {0, 1, 2, 3, 4, 5, 6}     # four flags and the claim generation's three bits
     assert 0x33 in hello.commands and 0x71 in hello.commands and 0x06 not in hello.commands
     assert hello.pages == {0, 1, 2, 3, 4, 8, 9, 10, 11, 12, 13, 14}
@@ -274,7 +274,7 @@ def test_request_skips_other_applications_and_keeps_events(hlp_fake_device, hlp_
     """Test that a reply to another application and an event are passed over while waiting."""
     hlp_fake_board.before[hl.CMD_HELLO] = [bytes([hl.CMD_HELLO | hl.REPLY_FLAG, 99, 0]) + bytes(61),
                                            bytes([hl.EVENT_MARKER, hl.EVENT_STATE_CHANGED, 0]) + bytes(61)]
-    assert hlp_fake_device.hello().board_id == '433030343237362E'
+    assert hlp_fake_device.hello().board_id == '433031323334352E'
     assert len(hlp_fake_device.events) == 1 and not hlp_fake_board.outbox
 
 
@@ -608,7 +608,7 @@ def test_open_device_selects_by_board_id_and_major(monkeypatch):
     assert hl.open_device('4330').handle is boards[b'a']
     with pytest.raises(hl.HostLightingBoardSelectionError, match='multiple boards') as several:
         hl.open_device('')
-    assert [board.board_id for board in several.value.matched] == ['433030343237362E', '0000000000000000']
+    assert [board.board_id for board in several.value.matched] == ['433031323334352E', '0000000000000000']
     with pytest.raises(hl.HostLightingBoardSelectionError, match='no board') as none:
         hl.open_device('FF')
     assert none.value.board_id_prefix == 'FF' and none.value.matched == () and len(none.value.boards) == 2
@@ -647,9 +647,9 @@ def test_a_board_below_the_minimum_version_is_refused(monkeypatch, caplog):
     boards[b'b'] = board                        # a board it works with is opened past the older one
     assert hl.open_device().handle is board
     board.opened = False
-    assert hl.find_board('433030343237362E').handle is board
+    assert hl.find_board('433031323334352E').handle is board
     board.opened = False
-    assert [listed.board_id for listed in hl.list_boards(reasons)] == ['433030343237362E']
+    assert [listed.board_id for listed in hl.list_boards(reasons)] == ['433031323334352E']
     assert list(reasons) == ['0' * 16]
     with pytest.raises(hl.HostLightingBoardSelectionError, match="matches ID prefix '00'. " + reason):
         hl.open_device('00')
@@ -661,7 +661,7 @@ def test_find_board_opens_only_the_whole_id(monkeypatch):
     boards[b'a'].answer = lambda command, sequence, request: hello_reply(sequence, board_id=bytes(8))
     monkeypatch.setattr(hl, 'find_devices', lambda: [{'path': path} for path in boards])
     monkeypatch.setattr(hl, 'HostLightingDevice', lambda path: fake_device(boards[path]))
-    assert hl.find_board('433030343237362e').handle is boards[b'b']
+    assert hl.find_board('433031323334352e').handle is boards[b'b']
     assert not boards[b'a'].opened and boards[b'b'].opened
     assert hl.find_board('FFFFFFFFFFFFFFFF') is None
     with pytest.raises(ValueError):

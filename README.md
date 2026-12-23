@@ -674,7 +674,7 @@ Sample usage, from a board with
 
 ```
 % hlp-ping
-Haute42|COSMOX M Ultra Gen 2 (v0.8.0-...), board ID 433030343237362E
+Haute42|COSMOX M Ultra Gen 2 (v0.8.0-...), board ID 433031323334352E
 magic GPHL, protocol 1.0, reply queue limit 16
 100 round trips in 200 ms (2.0 ms average)
 

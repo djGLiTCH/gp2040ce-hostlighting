@@ -31,7 +31,7 @@ __all__ = ['BOARD_ID', 'CAPTURE_FORMAT', 'FakeBoard', 'HAUTE42_COSMOX_M_ULTRA_GE
            'capture_board', 'control_record', 'fake_device', 'hello_reply', 'identity_reply', 'keyboard_record',
            'light_record', 'other_event', 'page_reply', 'state_event', 'state_record', 'summary_record']
 
-BOARD_ID = bytes.fromhex('433030343237362E')
+BOARD_ID = bytes.fromhex('433031323334352E')
 # the layout of a capture, as capture_board() makes it and FakeBoard.from_capture() reads it
 CAPTURE_FORMAT = 1
 # a capture of a Haute42 COSMOX M Ultra Gen 2. Its Reactive LED add-on is set up for testing, with a reactive LED

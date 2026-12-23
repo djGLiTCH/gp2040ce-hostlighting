@@ -29,7 +29,7 @@ def test_caps_prints_every_page(hlp_run_on_fake_board, capsys, monkeypatch):
     monkeypatch.setattr(tools, 'enum_names', lambda device=None: names)
     hlp_run_on_fake_board(tools.caps)
     out = capsys.readouterr().out
-    assert 'protocol 1.0, board ID 433030343237362E, reply queue limit 16' in out
+    assert 'protocol 1.0, board ID 433031323334352E, reply queue limit 16' in out
     assert 'firmware version: v0.8.0' in out
     assert 'input mode 0 (INPUT_MODE_XINPUT), profile 1, player 1, animation 0, D-pad mode 0, brightness step 5' \
         in out
@@ -166,7 +166,7 @@ def test_reboots_and_ping(hlp_run_on_fake_board, hlp_fake_board, capsys):
         hlp_run_on_fake_board(tools.reboot, 'flash')
     hlp_run_on_fake_board(tools.ping)
     out = capsys.readouterr().out
-    assert 'Fake board (v0.8.0), board ID 433030343237362E' in out
+    assert 'Fake board (v0.8.0), board ID 433031323334352E' in out
     assert 'magic GPHL, protocol 1.0, reply queue limit 16' in out and '100 round trips' in out
 
 

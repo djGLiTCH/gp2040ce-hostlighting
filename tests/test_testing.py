@@ -501,13 +501,13 @@ def test_unplug_and_replug(board_type):
 def test_attach_puts_boards_on_a_fake_bus(monkeypatch):
     """Test that attach() lets discovery find, open and choose fake boards, and leaves unplugged ones out."""
     first, second = FakeBoard(), FakeBoard()
-    second.board_id = bytes.fromhex('4330313435393032')
+    second.board_id = bytes.fromhex('433035343332312E')
     attach(monkeypatch, first, second, other_majors=(0x4C,))
     assert len(hl.find_devices()) == 2
-    assert hl.open_device('43303134').handle.handle is second
-    assert hl.find_board('433030343237362E').handle.handle is first
+    assert hl.open_device('43303534').handle.handle is second
+    assert hl.find_board('433031323334352E').handle.handle is first
     second.unplug()
-    assert hl.find_board('4330313435393032') is None and len(hl.find_devices()) == 1
+    assert hl.find_board('433035343332312E') is None and len(hl.find_devices()) == 1
     with pytest.raises(hl.HostLightingError, match='multiple boards'):
         second.replug()
         hl.open_device()
