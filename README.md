@@ -138,15 +138,14 @@ document the Host Lighting add-on adds to GP2040-CE as `docs/host-lighting.md`.
 
 ## Firmware
 
-The library supports only GP2040-CE v0.8.0 and later. Get the latest release
-from the GP2040-CE
-[Releases page](https://github.com/OpenStickCommunity/GP2040-CE/releases).
-The Host Lighting add-on is off by default, and you turn it on in the web
-configurator. Use the latest release of the library with it.
+The library supports only the
+[official GP2040-CE stable release](https://github.com/OpenStickCommunity/GP2040-CE/releases/latest),
+v0.8.0 or newer. The Host Lighting add-on is off by default, and you turn it on
+in the web configurator. Use the latest release of the library with it.
 
-Until GP2040-CE v0.8.0 is released,
-[HLP v1.0](https://github.com/djGLiTCH/GP2040-CE/releases/tag/HLP_v1.0) has
-builds for every board. Only those builds have the add-on enabled by default.
+The [HLP v1.0 builds](https://github.com/djGLiTCH/GP2040-CE/releases/tag/HLP_v1.0)
+were only for use until v0.8.0 was released. Update a board that has one to the
+official GP2040-CE stable release.
 
 The library does not open a board with another major version of the protocol.
 When it finds only such boards, `open_device()` says to update the board's
