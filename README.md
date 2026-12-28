@@ -143,6 +143,9 @@ The library supports only the
 v0.8.0 or newer. The Host Lighting add-on is off by default, and you turn it on
 in the web configurator. Use the latest release of the library with it.
 
+The Lighting Report add-on needs v0.8.1 or newer to set the reactive LEDs. The
+library does not use that add-on, so it can already set them on v0.8.0.
+
 The [HLP v1.0 builds](https://github.com/djGLiTCH/GP2040-CE/releases/tag/HLP_v1.0)
 were only for use until v0.8.0 was released. Update a board that has one to the
 official GP2040-CE stable release.
