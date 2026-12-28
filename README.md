@@ -254,6 +254,12 @@ action entries by reactive LED action too, so each action's reactive LEDs show
 its colour. `unstage_entries()` takes the same flag. The board's `HELLO` reply
 must list that addressing mode.
 
+To set a reactive LED's level, a host sends it in every channel of an RGB
+colour, such as `(128, 128, 128)`. RGB565 cannot carry every level. In
+whole-frame takeover, the default, a frame that stages only reactive LEDs turns
+the lights off. In overlay takeover it leaves them as they are. A host sets
+overlay takeover with `claim.configure(Settings(takeover=TAKEOVER_OVERLAY))`.
+
 `subtractive_white()` can lower the highest channel, which is a reactive LED's
 level. A host that converts its colours leaves `reactive_leds` off. It stages
 the reactive LEDs by `ADDRESSING_REACTIVE_LED_ACTION`, with the colours from

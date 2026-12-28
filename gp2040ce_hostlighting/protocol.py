@@ -1814,8 +1814,8 @@ class HostLightingDevice:
                         reactive_leds: bool = False) -> list[StageOutcome]:
         """Unstage the addresses given, chunked to the report capacity.
 
-        Each LED reached becomes as after CLEAR, unstaged and off, and each reactive LED shows its modes again.
-        Each report is answered, for its outcome mask.
+        Each LED reached becomes as after CLEAR, unstaged and off. Each reactive LED shows its modes again, or the
+        lighting report's level when it sets one. Each report is answered, for its outcome mask.
 
         :param addressing: an addressing mode that takes entries, ADDRESSING_LIGHT or later
         :param addresses: the light ordinals, pins, actions, kinds, reactive LED ordinals or reactive LED actions
@@ -1866,7 +1866,7 @@ class HostLightingDevice:
         return StageOutcome(applied=reply[3], skipped=reply[4], outcome=_u32(reply, 5))
 
     def fill(self, colour: tuple[int, ...], pixel_format: int = PIXEL_RGB, commit: bool = False) -> None:
-        """Stage one colour on every LED below the addressable LED limit.
+        """Stage one colour on every LED below the addressable LED limit, and on no reactive LED.
 
         :param colour: as for encode_pixel
         :param pixel_format: PIXEL_RGB, PIXEL_RGBW or PIXEL_RGB565
